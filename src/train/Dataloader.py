@@ -121,6 +121,7 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
         'num_workers': Num_Workers,
         'pin_memory': Pin_Memory,
     }
+
     if Num_Workers > 0:
         Loader_Options.update(
             # Avoid inheriting GPU state and Zarr threads from the training process.
