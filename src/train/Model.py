@@ -176,7 +176,7 @@ class UpBlock(nn.Module):
 
 class UNet(nn.Module):
 
-    def __init__(self, Feature_Channels, With_Skip, With_Residual_Connection):
+    def __init__(self, Feature_Channels, With_Skip, With_Residual_Connection, Residual_Channel=None):
 
         super().__init__()
 
@@ -184,6 +184,9 @@ class UNet(nn.Module):
         self.With_Residual_Connection = With_Residual_Connection
 
         self.Num_Inp_Chan = Feature_Channels[0]
+        self.Residual_Channel = self.Num_Inp_Chan // 2 if Residual_Channel is None else Residual_Channel
+        if With_Residual_Connection and not 0 <= self.Residual_Channel < self.Num_Inp_Chan:
+            raise ValueError('Residual_Channel must select an input channel')
         Encoder_NChannels = Feature_Channels[1:]
 
         if self.With_Skip:
@@ -254,7 +257,7 @@ class UNet(nn.Module):
         # RESIDUAL LEARNING CONNECTION
 
         if self.With_Residual_Connection:
-            Residual_Channel   = self.Num_Inp_Chan // 2
+            Residual_Channel   = self.Residual_Channel
             x_input_oneChannel = x_input[:, Residual_Channel:Residual_Channel+1, ...]
             y_output = x_input_oneChannel - pred
 

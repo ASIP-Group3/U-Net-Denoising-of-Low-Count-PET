@@ -8,6 +8,11 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
     def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE):
 
+        if isinstance(Inp_Type, str) or len(Inp_Type) == 0:
+            raise ValueError('Inp_Type must be a non-empty list of modality names')
+        if Inp_Slices < 1 or Inp_Slices % 2 == 0:
+            raise ValueError('Inp_Slices must be a positive odd number')
+
         self.Path_Zarr = str(Path_Zarr)
         # Only read metadata here. Each worker opens its own read-only store
         # lazily, rather than sharing store handles or Zarr background threads.
@@ -15,7 +20,7 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         self.zf = None
         self.Arrays = {}
 
-        self.Inp_Type = Inp_Type
+        self.Inp_Type = list(Inp_Type)
         self.Tgt_Type = Tgt_Type
         self.Inp_Slices = Inp_Slices
 
@@ -27,7 +32,15 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
         for Subj in Subj_List:
 
-            n_Slices  = zf[Subj][self.Inp_Type].shape[0]
+            Subject_Group = zf[Subj]
+            Target_Shape = Subject_Group[self.Tgt_Type].shape
+            if len(Target_Shape) != 3:
+                raise ValueError(f'{Subj}: expected volumes with shape [slices, height, width]')
+            for Modality in self.Inp_Type:
+                if Subject_Group[Modality].shape != Target_Shape:
+                    raise ValueError(f'{Subj}: {Modality} and {self.Tgt_Type} must have matching shapes')
+
+            n_Slices = Target_Shape[0]
             SliceList = range(Inp_Slices//2, n_Slices - Inp_Slices//2)
 
             for SliceIdx in SliceList:
@@ -63,8 +76,11 @@ class Paired_Data_2D(torch.utils.data.Dataset):
             self.zf = zarr.open(self.Path_Zarr, mode='r')
         if Subj not in self.Arrays:
             Subject_Group = self.zf[Subj]
-            self.Arrays[Subj] = (Subject_Group[self.Inp_Type], Subject_Group[self.Tgt_Type])
-        Inp_Array, Tgt_Array = self.Arrays[Subj]
+            self.Arrays[Subj] = (
+                [Subject_Group[Modality] for Modality in self.Inp_Type],
+                Subject_Group[self.Tgt_Type],
+            )
+        Inp_Arrays, Tgt_Array = self.Arrays[Subj]
 
         Inp_Slice_Strt = SliceIdx - self.Inp_Slices//2
         Inp_Slice_Stop = SliceIdx + self.Inp_Slices//2 + 1
@@ -72,7 +88,9 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         z1_Inp, z2_Inp = Inp_Slice_Strt, Inp_Slice_Stop
         z1_Tgt, z2_Tgt = SliceIdx, SliceIdx+1
 
-        Inp_Img = Inp_Array[z1_Inp:z2_Inp, :, :]
+        # Group neighbouring slices by modality, preserving the configured order.
+        Inp_Img = np.concatenate(
+            [Array[z1_Inp:z2_Inp, :, :] for Array in Inp_Arrays], axis=0)
         Tgt_Img = Tgt_Array[z1_Tgt:z2_Tgt, :, :]
 
         Inp_Img = torch.FloatTensor(Inp_Img)

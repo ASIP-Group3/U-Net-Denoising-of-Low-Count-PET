@@ -21,13 +21,13 @@ def main():
     Subj_Test = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21", "Mouse_PSMA_09"]
 
     Inp_Slices = 3
-    Inp_Type = "PET_10"
+    Inp_Type = ["PET_10"]  # e.g. ["PET_25", "CT"] or ["PET_10", "PET_25", "CT"]
     Tgt_Type = "PET_100"
 
     Path_Zarr = pathlib.Path(os.environ['DATA_DIR']) / 'MouseData_zarr'
     Path_Ckpt = pathlib.Path(os.environ['CHECKPOINTS_DIR'])
 
-    Feature_Channels = [Inp_Slices, 32, 64, 128, 256]
+    Feature_Channels = [len(Inp_Type) * Inp_Slices, 32, 64, 128, 256]
     With_Skip = True
     With_Residual_Connection = True
 

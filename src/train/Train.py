@@ -118,7 +118,19 @@ def Train_Denoiser(
 
     ## NETWORK SET-UP --------------------------------------
 
-    DL_Model = UNet(Feature_Channels, With_Skip, With_Residual_Connection)
+    if Feature_Channels[0] != len(Inp_Type) * Inp_Slices:
+        raise ValueError('Input channels must equal len(Inp_Type) * Inp_Slices')
+
+    # CT provides context; the residual reference is the first PET modality.
+    Residual_Input = next((index for index, Modality in enumerate(Inp_Type)
+                           if Modality.startswith('PET_')), None)
+    if With_Residual_Connection and Residual_Input is None:
+        raise ValueError('Residual learning requires a PET modality in Inp_Type')
+    Residual_Channel = (Residual_Input * Inp_Slices + Inp_Slices // 2
+                        if Residual_Input is not None else None)
+
+    DL_Model = UNet(Feature_Channels, With_Skip, With_Residual_Connection,
+                    Residual_Channel=Residual_Channel)
     DL_Model = DL_Model.to(Device)
 
     print(f'Number of Model Parameters = {Count_Model_Params(DL_Model)}', flush=True)
@@ -164,6 +176,8 @@ def Train_Denoiser(
         'prefetch_factor': Prefetch_Factor if Num_Workers > 0 else None,
         'pin_memory': Pin_Memory,
         'persistent_workers': Num_Workers > 0,
+        'residual_input_type': Inp_Type[Residual_Input] if With_Residual_Connection else None,
+        'residual_channel': Residual_Channel if With_Residual_Connection else None,
     })
     Run.define_metric('epoch')
     for Metric_Group in ('loss/*', 'parameters/*', 'time/*', 'final/*'):
