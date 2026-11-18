@@ -30,7 +30,12 @@ def Train_Denoiser(
     if torch.cuda.is_available() and not DEBUG_MODE:
         Device = torch.device(CUDA_NAME)
         MIXED_PRECISION = True
-        GradScaler = torch.cuda.amp.GradScaler() #had to replace torch.amp.GradScaler("cuda") bc older version was loaded
+
+        if hasattr(torch.amp, "GradScaler"):
+            GradScaler = torch.amp.GradScaler("cuda")
+        else:  # PyTorch 2.1 on the HPC uses the legacy API.
+            GradScaler = torch.cuda.amp.GradScaler()
+
         print(f'DEVICE = {torch.cuda.get_device_name(Device)}', flush=True)
     elif torch.backends.mps.is_available() and not DEBUG_MODE:
         Device = torch.device("mps")
