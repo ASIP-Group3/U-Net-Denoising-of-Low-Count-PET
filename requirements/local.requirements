@@ -1,6 +1,6 @@
 matplotlib
 numpy
 notebook
-zarr==2.17.1
+zarr
 wandb
 tqdm
