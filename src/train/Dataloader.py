@@ -1,6 +1,6 @@
 
-import zarr         # type: ignore    
-import torch 
+import zarr         # type: ignore
+import torch
 import random
 import numpy as np
 
@@ -8,7 +8,7 @@ import numpy as np
 class Paired_Data_2D(torch.utils.data.Dataset):
 
     def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE):
-        
+
         self.zf = zarr.open(str(Path_Zarr))
 
         self.Inp_Type = Inp_Type
@@ -17,16 +17,16 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
         self.Search = []
 
-        ## Variables only used in case of debug mode: 
+        ## Variables only used in case of debug mode:
         n_samples = Batch_Size + 5
-        n_seen    = 0 
-        
+        n_seen    = 0
+
         for Subj in Subj_List:
 
             n_Slices  = self.zf[Subj][self.Inp_Type].shape[0]
             SliceList = range(Inp_Slices//2, n_Slices - Inp_Slices//2)
 
-            for SliceIdx in SliceList: 
+            for SliceIdx in SliceList:
 
                 if not DEBUG_MODE:  ## all samples included for training & validation data loaders
                     self.Search.append((Subj, SliceIdx))
@@ -37,18 +37,18 @@ class Paired_Data_2D(torch.utils.data.Dataset):
                         self.Search.append((Subj, SliceIdx))
 
         print(f'Number of Slices # = {len(self.Search)}', flush=True)
-        
-    
+
+
     def __len__(self):
         LengthLoader = len(self.Search)
         return LengthLoader
-    
-    
-    def __getitem__(self, index): 
 
-        Subj, SliceIdx = self.Search[index] 
 
-        Inp_Slice_Strt = SliceIdx - self.Inp_Slices//2 
+    def __getitem__(self, index):
+
+        Subj, SliceIdx = self.Search[index]
+
+        Inp_Slice_Strt = SliceIdx - self.Inp_Slices//2
         Inp_Slice_Stop = SliceIdx + self.Inp_Slices//2 + 1
 
         z1_Inp, z2_Inp = Inp_Slice_Strt, Inp_Slice_Stop
@@ -56,13 +56,13 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
         Inp_Img = self.zf[Subj][self.Inp_Type][z1_Inp:z2_Inp, :, :]
         Tgt_Img = self.zf[Subj][self.Tgt_Type][z1_Tgt:z2_Tgt, :, :]
-        
+
         Inp_Img = torch.FloatTensor(Inp_Img)
         Tgt_Img = torch.FloatTensor(Tgt_Img)
 
-        Item = {'Subj'     : Subj, 
-                'SliceIdx' : SliceIdx, 
-                'Inp_Img'  : Inp_Img, 
+        Item = {'Subj'     : Subj,
+                'SliceIdx' : SliceIdx,
+                'Inp_Img'  : Inp_Img,
                 'Tgt_Img'  : Tgt_Img
                 }
 
@@ -74,23 +74,23 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
     print('Processing... DataLoader', flush=True)
 
     Train_Dataset = Paired_Data_2D(
-                        Subj_List = Subj_Train, 
-                        Path_Zarr = Path_Zarr, 
-                        Inp_Type = Inp_Type, 
+                        Subj_List = Subj_Train,
+                        Path_Zarr = Path_Zarr,
+                        Inp_Type = Inp_Type,
                         Tgt_Type = Tgt_Type,
-                        Inp_Slices = Inp_Slices, 
+                        Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
                         DEBUG_MODE = DEBUG_MODE)
 
     Valid_Dataset = Paired_Data_2D(
-                        Subj_List = Subj_Valid, 
-                        Path_Zarr = Path_Zarr, 
-                        Inp_Type = Inp_Type, 
+                        Subj_List = Subj_Valid,
+                        Path_Zarr = Path_Zarr,
+                        Inp_Type = Inp_Type,
                         Tgt_Type = Tgt_Type,
-                        Inp_Slices = Inp_Slices, 
+                        Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
                         DEBUG_MODE = DEBUG_MODE)
-        
+
     Train_Loader = torch.utils.data.DataLoader(Train_Dataset, batch_size=Batch_Size, collate_fn=CollateFn2D(), shuffle=True)
     Valid_Loader = torch.utils.data.DataLoader(Valid_Dataset, batch_size=Batch_Size, collate_fn=CollateFn2D(), shuffle=False)
 
@@ -115,7 +115,7 @@ class CollateFn2D():
 
                 pad_list = []
 
-                for shape in shape_list: 
+                for shape in shape_list:
 
                     left_pad   = (width_max  - shape[-1]) // 2
                     right_pad  = -(-(width_max  - shape[-1]) // 2)
@@ -126,9 +126,8 @@ class CollateFn2D():
 
                 pad_tensor = torch.stack([torch.nn.functional.pad(tensor, padding, value=0) for tensor, padding in zip(tensor_list, pad_list)])
                 batch[key] = pad_tensor
-            
+
             else:
                 batch[key] = np.stack([item[key] for item in item_list])
-        
+
         return batch
-    
