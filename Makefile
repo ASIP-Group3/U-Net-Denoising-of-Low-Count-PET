@@ -71,6 +71,9 @@ export CHECKPOINTS_DIR		:= $(OUT_DIR)/checkpoints
 MAIN_PY		:= $(SRC_DIR)/train/main.py
 TEST_PY		:= $(SRC_DIR)/test.py
 
+# ignore MIOpen warnings
+export MIOPEN_LOG_LEVEL		:= 3
+
 .PHONY: train test
 
 train:
