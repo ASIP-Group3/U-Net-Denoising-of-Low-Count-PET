@@ -12,8 +12,13 @@ def main():
 
     DEBUG_MODE = os.getenv("DEBUG") == "1"       # If DEBUG_MODE enabled: test run initiated with # of samples = batch_size + 5
 
-    Subj_Train = ["Mouse_FDG_01"]
-    Subj_Valid = ["Mouse_FDG_02"]
+    # Subject-level split prescribed in docs/announcements/2026-11-04.md.
+    Subj_Train = (
+        [f"Mouse_FDG_{index:02d}" for index in range(1, 16)]
+        + [f"Mouse_PSMA_{index:02d}" for index in range(1, 8)]
+    )
+    Subj_Valid = ["Mouse_FDG_16", "Mouse_FDG_17", "Mouse_FDG_18", "Mouse_PSMA_08"]
+    Subj_Test = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21", "Mouse_PSMA_09"]
 
     Inp_Slices = 3
     Inp_Type = "PET_10"
@@ -49,6 +54,7 @@ def main():
             'debug_mode': DEBUG_MODE,
             'train_subjects': Subj_Train,
             'validation_subjects': Subj_Valid,
+            'test_subjects': Subj_Test,
             'input_slices': Inp_Slices,
             'input_type': Inp_Type,
             'target_type': Tgt_Type,
