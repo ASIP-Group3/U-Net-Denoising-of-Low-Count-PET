@@ -5,14 +5,42 @@ import numpy as np
 from contextlib import nullcontext
 from time import perf_counter
 from tqdm import tqdm
+from PIL import Image
+import wandb
 
 from Dataloader import Define_DataLoader
 from Model import UNet, Count_Model_Params
 
 
+def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
+    Target_Images = Tgt_Img.detach().float().cpu().numpy()[:, 0]
+    Predicted_Images = CNN_Img.detach().float().cpu().numpy()[:, 0]
+
+    for index, (Target, Prediction) in enumerate(zip(Target_Images, Predicted_Images)):
+        Subject = str(Batch['Subj'][index])
+        Slice = int(Batch['SliceIdx'][index])
+
+        # Use the same intensity window for each target/prediction pair.
+        Images = np.stack((Target, Prediction))
+        Display_Min = float(Images.min())
+        Display_Max = float(Images.max())
+        if Display_Max > Display_Min:
+            Display_Images = np.rint((Images - Display_Min) / (Display_Max - Display_Min) * 255).astype(np.uint8)
+        else:
+            Display_Images = np.zeros_like(Images, dtype=np.uint8)
+
+        # PIL images preserve this shared scaling when passed to W&B.
+        Image_Table.add_data(
+            Subject, Slice,
+            wandb.Image(Image.fromarray(Display_Images[0]), caption=f'{Subject}, slice {Slice}: target'),
+            wandb.Image(Image.fromarray(Display_Images[1]), caption=f'{Subject}, slice {Slice}: prediction'),
+            Image_Losses[index],
+        )
+
+
 @torch.no_grad()
-def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description):
-    """Evaluate fixed model weights and return the sample-weighted mean loss."""
+def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description, Image_Table=None):
+    """Return the sample-weighted mean loss, optionally collecting image comparisons."""
     DL_Model.eval()
     total_loss = 0
     total_samples = 0
@@ -26,11 +54,20 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
             with torch.amp.autocast("cuda") if MIXED_PRECISION else nullcontext():
                 CNN_Img = DL_Model(Inp_Img)
                 LossVal = LossFunction(CNN_Img, Tgt_Img)
+                if Image_Table is not None:
+                    # Measure each slice before any display normalization.
+                    Image_Losses = [
+                        LossFunction(CNN_Img[index:index + 1], Tgt_Img[index:index + 1]).item()
+                        for index in range(Inp_Img.shape[0])
+                    ]
 
             batch_samples = Inp_Img.shape[0]
             total_loss += LossVal.item() * batch_samples
             total_samples += batch_samples
             Progress.set_postfix(loss=f'{total_loss / total_samples:.6f}')
+
+            if Image_Table is not None:
+                Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses)
 
     if total_samples == 0:
         raise ValueError(f'{Description}: cannot evaluate an empty dataset')
@@ -241,15 +278,25 @@ def Train_Denoiser(
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 
+    Image_Columns = ['subject', 'slice', 'target', 'prediction', 'loss']
+    Final_Train_Images = wandb.Table(columns=Image_Columns)
+    Final_Valid_Images = wandb.Table(columns=Image_Columns)
+
     Final_Train_Loss = Evaluate_Denoiser(
-        DL_Model, Final_Train_Loader, LossFunction, Device, MIXED_PRECISION, 'Final training loss')
+        DL_Model, Final_Train_Loader, LossFunction, Device, MIXED_PRECISION,
+        'Final training loss', Image_Table=Final_Train_Images)
     Final_Valid_Loss = Evaluate_Denoiser(
-        DL_Model, Final_Valid_Loader, LossFunction, Device, MIXED_PRECISION, 'Final validation loss')
+        DL_Model, Final_Valid_Loader, LossFunction, Device, MIXED_PRECISION,
+        'Final validation loss', Image_Table=Final_Valid_Images)
+
     Run.log({
         'epoch': Num_Epochs,
         'final/train_loss': Final_Train_Loss,
         'final/validation_loss': Final_Valid_Loss,
+        'images/train': Final_Train_Images,
+        'images/validation': Final_Valid_Images,
     })
+
     print(f'FINAL: Training Loss = {Final_Train_Loss:.6f} \t Validation Loss = {Final_Valid_Loss:.6f}', flush=True)
 
     return
