@@ -33,8 +33,8 @@ def main():
 
     LossFunction = nn.L1Loss()
 
-    Num_Epochs = 10
-    Batch_Size = 2
+    Num_Epochs = int(os.getenv('EPOCHS', 10))
+    Batch_Size = int(os.getenv('BATCH_SIZE', 2))
     Optim_Learn_Rate = 1e-4
     Scheduler_Gamma = 1
     Resume_Ckpt = False

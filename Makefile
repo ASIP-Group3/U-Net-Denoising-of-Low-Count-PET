@@ -74,6 +74,9 @@ export WANDB_DIR		:= $(OUT_DIR)/wandb
 export NUM_WORKERS		?= $(shell echo $$(( $$(nproc) - 1 )))
 export PREFETCH_FACTOR		?= 2
 
+export EPOCHS			?= 10
+export BATCH_SIZE		?= 8
+
 MAIN_PY		:= $(SRC_DIR)/train/main.py
 TEST_PY		:= $(SRC_DIR)/test.py
 
