@@ -67,8 +67,6 @@ notebook:
 # =========
 
 export CHECKPOINTS_DIR		:= $(OUT_DIR)/checkpoints
-export NUM_WORKERS		?= 4
-export PREFETCH_FACTOR		?= 2
 
 export WANDB_PROJECT		:= asip-3b
 export WANDB_DIR		:= $(OUT_DIR)/wandb
