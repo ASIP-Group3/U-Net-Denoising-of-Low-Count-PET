@@ -5,79 +5,85 @@ import torch.nn as nn
 import wandb
 from Train import Train_Denoiser
 
-NAME_RUN = os.getenv('RUN_NAME', 'unnamed')
-CUDA_NAME = "cuda"
+def main():
+    NAME_RUN = os.getenv('RUN_NAME', 'unnamed')
+    CUDA_NAME = "cuda"
 
-DEBUG_MODE = os.getenv("DEBUG") == "1"       # If DEBUG_MODE enabled: test run initiated with # of samples = batch_size + 5
+    DEBUG_MODE = os.getenv("DEBUG") == "1"  # Two epochs with batch_size + 5 samples.
 
-Subj_Train = ["Mouse_FDG_01"]
-Subj_Valid = ["Mouse_FDG_02"]
+    Subj_Train = ["Mouse_FDG_01"]
+    Subj_Valid = ["Mouse_FDG_02"]
 
-Inp_Slices = 3
-Inp_Type = "PET_10"
-Tgt_Type = "PET_100"
+    Inp_Slices = 3
+    Inp_Type = "PET_10"
+    Tgt_Type = "PET_100"
 
-Path_Zarr = pathlib.Path(os.environ['DATA_DIR']) / 'MouseData_zarr'
-Path_Ckpt = pathlib.Path(os.environ['CHECKPOINTS_DIR'])
+    Path_Zarr = pathlib.Path(os.environ['DATA_DIR']) / 'MouseData_zarr'
+    Path_Ckpt = pathlib.Path(os.environ['CHECKPOINTS_DIR'])
 
-Feature_Channels = [Inp_Slices, 32, 64, 128, 256]
-With_Skip = True
-With_Residual_Connection = True
+    Feature_Channels = [Inp_Slices, 32, 64, 128, 256]
+    With_Skip = True
+    With_Residual_Connection = True
 
-LossFunction = nn.L1Loss()
+    LossFunction = nn.L1Loss()
 
-Num_Epochs = 10
-Batch_Size = 2
-Optim_Learn_Rate = 1e-4
-Scheduler_Gamma = 1
-Resume_Ckpt = False
+    Num_Epochs = 10
+    Batch_Size = 2
+    Optim_Learn_Rate = 1e-4
+    Scheduler_Gamma = 1
+    Resume_Ckpt = False
+    Num_Workers = int(os.getenv('NUM_WORKERS', '4'))
+    Prefetch_Factor = int(os.getenv('PREFETCH_FACTOR', '2'))
 
-Path_Wandb = pathlib.Path(os.environ['WANDB_DIR'])
-Path_Wandb.mkdir(parents=True, exist_ok=True)
+    Path_Wandb = pathlib.Path(os.environ['WANDB_DIR'])
+    Path_Wandb.mkdir(parents=True, exist_ok=True)
 
-# W&B reads WANDB_API_KEY from the environment automatically.
-with wandb.init(
-    project=os.environ['WANDB_PROJECT'],
-    dir=str(Path_Wandb),
-    name=NAME_RUN,
-    config={
-        'debug_mode': DEBUG_MODE,
-        'train_subjects': Subj_Train,
-        'validation_subjects': Subj_Valid,
-        'input_slices': Inp_Slices,
-        'input_type': Inp_Type,
-        'target_type': Tgt_Type,
-        'feature_channels': Feature_Channels,
-        'with_skip': With_Skip,
-        'with_residual_connection': With_Residual_Connection,
-        'loss_function': type(LossFunction).__name__,
-        'batch_size': Batch_Size,
-        'learning_rate': Optim_Learn_Rate,
-        'scheduler_gamma': Scheduler_Gamma,
-    },
-) as Run:
-    Train_Denoiser(
-        DEBUG_MODE,
-        NAME_RUN,
-        CUDA_NAME,
-        Subj_Train,
-        Subj_Valid,
-        Inp_Slices,
-        Inp_Type,
-        Tgt_Type,
-        Path_Zarr,
-        Path_Ckpt,
-        Feature_Channels,
-        With_Skip,
-        With_Residual_Connection,
-        LossFunction,
-        Num_Epochs,
-        Batch_Size,
-        Optim_Learn_Rate,
-        Scheduler_Gamma,
-        Resume_Ckpt,
-        Run,
-    )
+    # W&B reads WANDB_API_KEY from the environment automatically.
+    with wandb.init(
+        project=os.environ['WANDB_PROJECT'],
+        dir=str(Path_Wandb),
+        name=NAME_RUN,
+        config={
+            'debug_mode': DEBUG_MODE,
+            'train_subjects': Subj_Train,
+            'validation_subjects': Subj_Valid,
+            'input_slices': Inp_Slices,
+            'input_type': Inp_Type,
+            'target_type': Tgt_Type,
+            'feature_channels': Feature_Channels,
+            'with_skip': With_Skip,
+            'with_residual_connection': With_Residual_Connection,
+            'loss_function': type(LossFunction).__name__,
+            'batch_size': Batch_Size,
+            'learning_rate': Optim_Learn_Rate,
+            'scheduler_gamma': Scheduler_Gamma,
+        },
+    ) as Run:
+        Train_Denoiser(
+            DEBUG_MODE,
+            NAME_RUN,
+            CUDA_NAME,
+            Subj_Train,
+            Subj_Valid,
+            Inp_Slices,
+            Inp_Type,
+            Tgt_Type,
+            Path_Zarr,
+            Path_Ckpt,
+            Feature_Channels,
+            With_Skip,
+            With_Residual_Connection,
+            LossFunction,
+            Num_Epochs,
+            Batch_Size,
+            Optim_Learn_Rate,
+            Scheduler_Gamma,
+            Resume_Ckpt,
+            Run,
+            Num_Workers=Num_Workers,
+            Prefetch_Factor=Prefetch_Factor,
+        )
 
 
-# %%
+if __name__ == '__main__':
+    main()

@@ -48,8 +48,8 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
     with tqdm(Data_Loader, desc=Description, unit='batch', dynamic_ncols=True,
               leave=False, disable=None) as Progress:
         for Batch in Progress:
-            Inp_Img = Batch['Inp_Img'].to(Device)
-            Tgt_Img = Batch['Tgt_Img'].to(Device)
+            Inp_Img = Batch['Inp_Img'].to(Device, non_blocking=True)
+            Tgt_Img = Batch['Tgt_Img'].to(Device, non_blocking=True)
 
             with torch.amp.autocast("cuda") if MIXED_PRECISION else nullcontext():
                 CNN_Img = DL_Model(Inp_Img)
@@ -77,7 +77,8 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
 
 def Train_Denoiser(
         DEBUG_MODE, NAME_RUN, CUDA_NAME, Subj_Train, Subj_Valid, Inp_Slices, Inp_Type, Tgt_Type, Path_Zarr, Path_Ckpt,
-        Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run):
+        Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run,
+        Num_Workers=4, Prefetch_Factor=2):
 
     ## GENERAL SET-UP ---------------------------------------
 
@@ -131,7 +132,11 @@ def Train_Denoiser(
 
     ## DATASETS AND DATALOADERS --------------------------------------
 
-    Train_Loader, Valid_Loader = Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size)
+    Loader_Options = dict(
+        Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Device.type == 'cuda')
+    Train_Loader, Valid_Loader = Define_DataLoader(
+        DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
+        **Loader_Options)
 
 
     ## INITIALIZATION ------------------------------------------------
@@ -156,6 +161,9 @@ def Train_Denoiser(
         'start_epoch': Start_Epoch,
         'device': str(Device),
         'model_parameters': Count_Model_Params(DL_Model),
+        'num_workers': Num_Workers,
+        'prefetch_factor': Prefetch_Factor if Num_Workers > 0 else None,
+        'pin_memory': Device.type == 'cuda',
     })
     Run.define_metric('epoch')
     for Metric_Group in ('loss/*', 'parameters/*', 'time/*', 'final/*'):
@@ -186,8 +194,8 @@ def Train_Denoiser(
         for Train_Batch in Train_Progress:
 
             # Load data
-            Inp_Img = Train_Batch['Inp_Img'].to(Device)
-            Tgt_Img = Train_Batch['Tgt_Img'].to(Device)
+            Inp_Img = Train_Batch['Inp_Img'].to(Device, non_blocking=True)
+            Tgt_Img = Train_Batch['Tgt_Img'].to(Device, non_blocking=True)
 
             # Perform training
             Optimizer.zero_grad()
@@ -273,8 +281,12 @@ def Train_Denoiser(
     ## FINAL EVALUATION: FIXED FINAL WEIGHTS, FULL DATASETS ------------
 
     if DEBUG_MODE:
+        # Release persistent workers before rebuilding the full-dataset loaders.
+        Train_Progress = None
+        del Train_Loader, Valid_Loader
         Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
-            False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size)
+            False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
+            **Loader_Options)
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 
