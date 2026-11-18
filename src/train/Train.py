@@ -2,6 +2,7 @@
 import torch
 import datetime
 import numpy as np
+from tqdm import tqdm
 
 from Dataloader import Define_DataLoader
 from Model import UNet, Count_Model_Params
@@ -99,9 +100,11 @@ def Train_Denoiser(
         train_loss_per_epoch = 0
         train_batch_number = 0
 
-        for Train_Batch in Train_Loader:
-            train_batch_number += 1
-            print(f'---- TRAINING BATCH NUMBER: {train_batch_number}', flush=True)
+        Train_Progress = tqdm(
+            Train_Loader, desc=f'Training {Current_Epoch + 1}/{Num_Epochs}',
+            unit='batch', dynamic_ncols=True, leave=False, disable=None)
+
+        for train_batch_number, Train_Batch in enumerate(Train_Progress, start=1):
 
             # Load data
             Inp_Img = Train_Batch['Inp_Img'].to(Device)
@@ -128,6 +131,7 @@ def Train_Denoiser(
             # Train loss: update metrics
             train_loss_per_batch = LossVal.item()
             train_loss_per_epoch += train_loss_per_batch
+            Train_Progress.set_postfix(loss=f'{train_loss_per_epoch / train_batch_number:.6f}')
 
 
         # --- TRAINING EPOCH COMPLETED
@@ -143,9 +147,11 @@ def Train_Denoiser(
         val_loss_per_epoch = 0
         val_batch_number = 0
 
-        for Valid_Batch in Valid_Loader:
-            val_batch_number += 1
-            print(f'---- VALIDATION BATCH NUMBER: {val_batch_number}', flush=True)
+        Valid_Progress = tqdm(
+            Valid_Loader, desc=f'Validation {Current_Epoch + 1}/{Num_Epochs}',
+            unit='batch', dynamic_ncols=True, leave=False, disable=None)
+
+        for val_batch_number, Valid_Batch in enumerate(Valid_Progress, start=1):
 
             # Load data
             Inp_Img = Valid_Batch['Inp_Img'].to(Device)
@@ -164,6 +170,7 @@ def Train_Denoiser(
             # Train loss: update metrics
             val_loss_per_batch = LossVal.item()
             val_loss_per_epoch += val_loss_per_batch
+            Valid_Progress.set_postfix(loss=f'{val_loss_per_epoch / val_batch_number:.6f}')
 
 
         # --- VALIDATION EPOCH COMPLETED
