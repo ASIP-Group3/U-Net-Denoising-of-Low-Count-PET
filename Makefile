@@ -68,6 +68,9 @@ notebook:
 
 export CHECKPOINTS_DIR		:= $(OUT_DIR)/checkpoints
 
+export WANDB_PROJECT		:= asip-3b
+export WANDB_DIR		:= $(OUT_DIR)/wandb
+
 MAIN_PY		:= $(SRC_DIR)/train/main.py
 TEST_PY		:= $(SRC_DIR)/test.py
 

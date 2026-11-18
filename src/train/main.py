@@ -2,6 +2,7 @@
 import pathlib
 import os
 import torch.nn as nn
+import wandb
 from Train import Train_Denoiser
 
 NAME_RUN = os.getenv('RUN_NAME', 'unnamed')
@@ -31,26 +32,51 @@ Optim_Learn_Rate = 1e-4
 Scheduler_Gamma = 1
 Resume_Ckpt = False
 
-Train_Denoiser(
-    DEBUG_MODE,
-    NAME_RUN,
-    CUDA_NAME,
-    Subj_Train,
-    Subj_Valid,
-    Inp_Slices,
-    Inp_Type,
-    Tgt_Type,
-    Path_Zarr,
-    Path_Ckpt,
-    Feature_Channels,
-    With_Skip,
-    With_Residual_Connection,
-    LossFunction,
-    Num_Epochs,
-    Batch_Size,
-    Optim_Learn_Rate,
-    Scheduler_Gamma,
-    Resume_Ckpt
+Path_Wandb = pathlib.Path(os.environ['WANDB_DIR'])
+Path_Wandb.mkdir(parents=True, exist_ok=True)
+
+# W&B reads WANDB_API_KEY from the environment automatically.
+with wandb.init(
+    project=os.environ['WANDB_PROJECT'],
+    dir=str(Path_Wandb),
+    name=NAME_RUN,
+    config={
+        'debug_mode': DEBUG_MODE,
+        'train_subjects': Subj_Train,
+        'validation_subjects': Subj_Valid,
+        'input_slices': Inp_Slices,
+        'input_type': Inp_Type,
+        'target_type': Tgt_Type,
+        'feature_channels': Feature_Channels,
+        'with_skip': With_Skip,
+        'with_residual_connection': With_Residual_Connection,
+        'loss_function': type(LossFunction).__name__,
+        'batch_size': Batch_Size,
+        'learning_rate': Optim_Learn_Rate,
+        'scheduler_gamma': Scheduler_Gamma,
+    },
+) as Run:
+    Train_Denoiser(
+        DEBUG_MODE,
+        NAME_RUN,
+        CUDA_NAME,
+        Subj_Train,
+        Subj_Valid,
+        Inp_Slices,
+        Inp_Type,
+        Tgt_Type,
+        Path_Zarr,
+        Path_Ckpt,
+        Feature_Channels,
+        With_Skip,
+        With_Residual_Connection,
+        LossFunction,
+        Num_Epochs,
+        Batch_Size,
+        Optim_Learn_Rate,
+        Scheduler_Gamma,
+        Resume_Ckpt,
+        Run,
     )
 
 

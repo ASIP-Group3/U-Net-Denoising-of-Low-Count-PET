@@ -2,15 +2,45 @@
 import torch
 import datetime
 import numpy as np
+from contextlib import nullcontext
+from time import perf_counter
 from tqdm import tqdm
 
 from Dataloader import Define_DataLoader
 from Model import UNet, Count_Model_Params
 
 
+@torch.no_grad()
+def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description):
+    """Evaluate fixed model weights and return the sample-weighted mean loss."""
+    DL_Model.eval()
+    total_loss = 0
+    total_samples = 0
+
+    with tqdm(Data_Loader, desc=Description, unit='batch', dynamic_ncols=True,
+              leave=False, disable=None) as Progress:
+        for Batch in Progress:
+            Inp_Img = Batch['Inp_Img'].to(Device)
+            Tgt_Img = Batch['Tgt_Img'].to(Device)
+
+            with torch.amp.autocast("cuda") if MIXED_PRECISION else nullcontext():
+                CNN_Img = DL_Model(Inp_Img)
+                LossVal = LossFunction(CNN_Img, Tgt_Img)
+
+            batch_samples = Inp_Img.shape[0]
+            total_loss += LossVal.item() * batch_samples
+            total_samples += batch_samples
+            Progress.set_postfix(loss=f'{total_loss / total_samples:.6f}')
+
+    if total_samples == 0:
+        raise ValueError(f'{Description}: cannot evaluate an empty dataset')
+
+    return total_loss / total_samples
+
+
 def Train_Denoiser(
         DEBUG_MODE, NAME_RUN, CUDA_NAME, Subj_Train, Subj_Valid, Inp_Slices, Inp_Type, Tgt_Type, Path_Zarr, Path_Ckpt,
-        Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt):
+        Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run):
 
     ## GENERAL SET-UP ---------------------------------------
 
@@ -83,12 +113,24 @@ def Train_Denoiser(
         Best_Epoch = 0
         Best_Loss = np.inf
 
+    Run.config.update({
+        'num_epochs': Num_Epochs,
+        'resume_checkpoint': Resume_Ckpt,
+        'start_epoch': Start_Epoch,
+        'device': str(Device),
+        'model_parameters': Count_Model_Params(DL_Model),
+    })
+    Run.define_metric('epoch')
+    for Metric_Group in ('loss/*', 'parameters/*', 'time/*', 'final/*'):
+        Run.define_metric(Metric_Group, step_metric='epoch')
+
 
     #####################
     ## START OF SCRIPT ##
     #####################
 
     print('---- TRAINING START', flush=True)
+    start_training_seconds = perf_counter()
 
     for Current_Epoch in range(Start_Epoch, Num_Epochs):
 
@@ -98,13 +140,13 @@ def Train_Denoiser(
 
         DL_Model.train()
         train_loss_per_epoch = 0
-        train_batch_number = 0
+        train_sample_number = 0
 
         Train_Progress = tqdm(
             Train_Loader, desc=f'Training {Current_Epoch + 1}/{Num_Epochs}',
             unit='batch', dynamic_ncols=True, leave=False, disable=None)
 
-        for train_batch_number, Train_Batch in enumerate(Train_Progress, start=1):
+        for Train_Batch in Train_Progress:
 
             # Load data
             Inp_Img = Train_Batch['Inp_Img'].to(Device)
@@ -130,53 +172,29 @@ def Train_Denoiser(
 
             # Train loss: update metrics
             train_loss_per_batch = LossVal.item()
-            train_loss_per_epoch += train_loss_per_batch
-            Train_Progress.set_postfix(loss=f'{train_loss_per_epoch / train_batch_number:.6f}')
+            train_batch_samples = Inp_Img.shape[0]
+            train_loss_per_epoch += train_loss_per_batch * train_batch_samples
+            train_sample_number += train_batch_samples
+            Train_Progress.set_postfix(loss=f'{train_loss_per_epoch / train_sample_number:.6f}')
 
 
         # --- TRAINING EPOCH COMPLETED
         end_time_train_epoch = datetime.datetime.now()
         time_train_epoch = end_time_train_epoch - start_time_epoch
-        Train_Loss = train_loss_per_epoch / train_batch_number
+        Train_Loss = train_loss_per_epoch / train_sample_number
         print(f'TRAINING: Epoch [{Current_Epoch}] \t Run Time = {str(time_train_epoch)} \t Loss = {round(Train_Loss, 6)}', flush=True)
 
 
         ## VALIDATION ---------------------------------------
 
-        DL_Model.eval()
-        val_loss_per_epoch = 0
-        val_batch_number = 0
-
-        Valid_Progress = tqdm(
-            Valid_Loader, desc=f'Validation {Current_Epoch + 1}/{Num_Epochs}',
-            unit='batch', dynamic_ncols=True, leave=False, disable=None)
-
-        for val_batch_number, Valid_Batch in enumerate(Valid_Progress, start=1):
-
-            # Load data
-            Inp_Img = Valid_Batch['Inp_Img'].to(Device)
-            Tgt_Img = Valid_Batch['Tgt_Img'].to(Device)
-
-            # Perform validation
-            with torch.no_grad():
-                if MIXED_PRECISION:
-                    with torch.amp.autocast("cuda"):
-                        CNN_Img = DL_Model(Inp_Img)
-                        LossVal = LossFunction(CNN_Img, Tgt_Img)
-                else:
-                    CNN_Img = DL_Model(Inp_Img)
-                    LossVal = LossFunction(CNN_Img, Tgt_Img)
-
-            # Train loss: update metrics
-            val_loss_per_batch = LossVal.item()
-            val_loss_per_epoch += val_loss_per_batch
-            Valid_Progress.set_postfix(loss=f'{val_loss_per_epoch / val_batch_number:.6f}')
+        Valid_Loss = Evaluate_Denoiser(
+            DL_Model, Valid_Loader, LossFunction, Device, MIXED_PRECISION,
+            f'Validation {Current_Epoch + 1}/{Num_Epochs}')
 
 
         # --- VALIDATION EPOCH COMPLETED
         end_time_val_epoch = datetime.datetime.now()
         time_val_epoch = end_time_val_epoch - end_time_train_epoch
-        Valid_Loss = val_loss_per_epoch / val_batch_number
         print(f'VALIDATION: Epoch [{Current_Epoch}] \t Run Time = {str(time_val_epoch)} \t Loss = {round(Valid_Loss, 6)}', flush=True)
 
 
@@ -203,5 +221,35 @@ def Train_Denoiser(
             torch.save(Checkpoint, Path_Ckpt / '{}.pt'.format(NAME_RUN))
 
         print(f'Best Epoch [{Best_Epoch}]', flush=True)
+
+        elapsed_seconds = perf_counter() - start_training_seconds
+        Run.log({
+            'loss/train_loss': Train_Loss,
+            'loss/validation_loss': Valid_Loss,
+            'loss/best_validation_loss': Best_Loss,
+            'parameters/learning_rate': Optimizer.param_groups[0]['lr'],
+            'time/elapsed_seconds': elapsed_seconds,
+            'time/elapsed_minutes': elapsed_seconds / 60,
+            'time/elapsed_hours': elapsed_seconds / 3600,
+        })
+
+    ## FINAL EVALUATION: FIXED FINAL WEIGHTS, FULL DATASETS ------------
+
+    if DEBUG_MODE:
+        Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
+            False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size)
+    else:
+        Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
+
+    Final_Train_Loss = Evaluate_Denoiser(
+        DL_Model, Final_Train_Loader, LossFunction, Device, MIXED_PRECISION, 'Final training loss')
+    Final_Valid_Loss = Evaluate_Denoiser(
+        DL_Model, Final_Valid_Loader, LossFunction, Device, MIXED_PRECISION, 'Final validation loss')
+    Run.log({
+        'epoch': Num_Epochs,
+        'final/train_loss': Final_Train_Loss,
+        'final/validation_loss': Final_Valid_Loss,
+    })
+    print(f'FINAL: Training Loss = {Final_Train_Loss:.6f} \t Validation Loss = {Final_Valid_Loss:.6f}', flush=True)
 
     return
