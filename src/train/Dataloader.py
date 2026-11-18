@@ -1,7 +1,6 @@
 
 import zarr         # type: ignore
 import torch
-import random
 import numpy as np
 
 
@@ -9,7 +8,12 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
     def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE):
 
-        self.zf = zarr.open(str(Path_Zarr))
+        self.Path_Zarr = str(Path_Zarr)
+        # Only read metadata here. Each worker opens its own read-only store
+        # lazily, rather than sharing store handles or Zarr background threads.
+        zf = zarr.open(self.Path_Zarr, mode='r')
+        self.zf = None
+        self.Arrays = {}
 
         self.Inp_Type = Inp_Type
         self.Tgt_Type = Tgt_Type
@@ -23,7 +27,7 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
         for Subj in Subj_List:
 
-            n_Slices  = self.zf[Subj][self.Inp_Type].shape[0]
+            n_Slices  = zf[Subj][self.Inp_Type].shape[0]
             SliceList = range(Inp_Slices//2, n_Slices - Inp_Slices//2)
 
             for SliceIdx in SliceList:
@@ -44,9 +48,23 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         return LengthLoader
 
 
+    def __getstate__(self):
+        State = self.__dict__.copy()
+        State['zf'] = None
+        State['Arrays'] = {}
+        return State
+
+
     def __getitem__(self, index):
 
         Subj, SliceIdx = self.Search[index]
+
+        if self.zf is None:
+            self.zf = zarr.open(self.Path_Zarr, mode='r')
+        if Subj not in self.Arrays:
+            Subject_Group = self.zf[Subj]
+            self.Arrays[Subj] = (Subject_Group[self.Inp_Type], Subject_Group[self.Tgt_Type])
+        Inp_Array, Tgt_Array = self.Arrays[Subj]
 
         Inp_Slice_Strt = SliceIdx - self.Inp_Slices//2
         Inp_Slice_Stop = SliceIdx + self.Inp_Slices//2 + 1
@@ -54,8 +72,8 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         z1_Inp, z2_Inp = Inp_Slice_Strt, Inp_Slice_Stop
         z1_Tgt, z2_Tgt = SliceIdx, SliceIdx+1
 
-        Inp_Img = self.zf[Subj][self.Inp_Type][z1_Inp:z2_Inp, :, :]
-        Tgt_Img = self.zf[Subj][self.Tgt_Type][z1_Tgt:z2_Tgt, :, :]
+        Inp_Img = Inp_Array[z1_Inp:z2_Inp, :, :]
+        Tgt_Img = Tgt_Array[z1_Tgt:z2_Tgt, :, :]
 
         Inp_Img = torch.FloatTensor(Inp_Img)
         Tgt_Img = torch.FloatTensor(Tgt_Img)
@@ -69,9 +87,15 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         return Item
 
 
-def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size):
+def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
+                      Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False):
 
-    print('Processing... DataLoader', flush=True)
+    if Num_Workers < 0:
+        raise ValueError('NUM_WORKERS must be non-negative')
+    if Prefetch_Factor < 1:
+        raise ValueError('PREFETCH_FACTOR must be at least 1')
+
+    print(f'Processing... DataLoader ({Num_Workers} workers per loader)', flush=True)
 
     Train_Dataset = Paired_Data_2D(
                         Subj_List = Subj_Train,
@@ -91,8 +115,22 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         Batch_Size = Batch_Size,
                         DEBUG_MODE = DEBUG_MODE)
 
-    Train_Loader = torch.utils.data.DataLoader(Train_Dataset, batch_size=Batch_Size, collate_fn=CollateFn2D(), shuffle=True)
-    Valid_Loader = torch.utils.data.DataLoader(Valid_Dataset, batch_size=Batch_Size, collate_fn=CollateFn2D(), shuffle=False)
+    Loader_Options = {
+        'batch_size': Batch_Size,
+        'collate_fn': CollateFn2D(),
+        'num_workers': Num_Workers,
+        'pin_memory': Pin_Memory,
+    }
+    if Num_Workers > 0:
+        Loader_Options.update(
+            # Avoid inheriting GPU state and Zarr threads from the training process.
+            multiprocessing_context='spawn',
+            persistent_workers=True,
+            prefetch_factor=Prefetch_Factor,
+        )
+
+    Train_Loader = torch.utils.data.DataLoader(Train_Dataset, shuffle=True, **Loader_Options)
+    Valid_Loader = torch.utils.data.DataLoader(Valid_Dataset, shuffle=False, **Loader_Options)
 
     return Train_Loader, Valid_Loader
 

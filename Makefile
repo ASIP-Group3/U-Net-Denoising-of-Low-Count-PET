@@ -71,6 +71,9 @@ export CHECKPOINTS_DIR		:= $(OUT_DIR)/checkpoints
 export WANDB_PROJECT		:= asip-3b
 export WANDB_DIR		:= $(OUT_DIR)/wandb
 
+export NUM_WORKERS		?= 4
+export PREFETCH_FACTOR		?= 2
+
 MAIN_PY		:= $(SRC_DIR)/train/main.py
 TEST_PY		:= $(SRC_DIR)/test.py
 
