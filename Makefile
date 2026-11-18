@@ -21,6 +21,8 @@ purge: clean venv-purge
 # =====
 
 VENV_DIR			:= .venv
+export PYTHON			?= $(VENV_DIR)/bin/python
+
 REQUIREMENTS_FILE_COMMON	:= requirements/local.requirements
 REQUIREMENTS_FILE_BOI		:= requirements/boi.requirements
 
@@ -58,7 +60,7 @@ F_NOTEBOOK	:= $(SRC_DIR)/visualize.ipynb
 .PHONY: notebook
 
 notebook:
-	python -m notebook $(F_NOTEBOOK)
+	$(PYTHON) -m notebook $(F_NOTEBOOK)
 
 # =========
 # TRAINING
@@ -72,7 +74,7 @@ TEST_PY		:= $(SRC_DIR)/test.py
 .PHONY: train test
 
 train:
-	python $(MAIN_PY)
+	$(PYTHON) $(MAIN_PY)
 
 test:
-	python $(TEST_PY)
+	$(PYTHON) $(TEST_PY)
