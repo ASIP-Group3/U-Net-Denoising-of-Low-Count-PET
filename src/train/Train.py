@@ -261,6 +261,7 @@ def Train_Denoiser(
 
         elapsed_seconds = perf_counter() - start_training_seconds
         Run.log({
+            'epoch': Current_Epoch + 1,
             'loss/train_loss': Train_Loss,
             'loss/validation_loss': Valid_Loss,
             'loss/best_validation_loss': Best_Loss,
