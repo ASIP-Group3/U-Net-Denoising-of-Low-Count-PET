@@ -1,0 +1,73 @@
+# ====
+# ALL
+# ====
+
+export OUT_DIR		:= out
+SRC_DIR			:= src
+
+.PHONY: all clean purge
+
+all: train
+
+clean:
+	rm -rf $(OUT_DIR)
+	find $(SRC_DIR) -type d -name __pycache__ -prune -exec rm -rf {} +
+
+purge: clean venv-purge
+	rm -rf venvs
+
+# =====
+# VENV
+# =====
+
+VENV_DIR			:= .venv
+REQUIREMENTS_FILE_COMMON	:= requirements/local.requirements
+REQUIREMENTS_FILE_BOI		:= requirements/boi.requirements
+
+.PHONY: venv-install-boi venv-purge
+
+venv-install-boi:
+	python -m venv $(VENV_DIR)
+	$(VENV_DIR)/bin/python -m pip install --force-reinstall -r $(REQUIREMENTS_FILE_BOI)
+	$(VENV_DIR)/bin/python -m pip install -r $(REQUIREMENTS_FILE_COMMON)
+
+venv-purge:
+	rm -rf $(VENV_DIR)
+
+# =====
+# DATA
+# =====
+
+export DATA_DIR		?= data
+
+.PHONY: data-download
+
+data-download:
+	@ read -p "Enter username [vsc.....]: " username; \
+	rsync -avz --exclude='venvs/' $$username@login.hpc.ugent.be:/kyukon/data/gent/courses/2026/ASIP_E092841/input/P3_Denoising_Data/ $(DATA_DIR)
+
+# =========
+# NOTEBOOK
+# =========
+
+.PHONY: notebook
+
+notebook:
+	python -m notebook $(SRC_DIR)
+
+# =========
+# TRAINING
+# =========
+
+export CHECKPOINTS_DIR		:= $(OUT_DIR)/checkpoints
+
+MAIN_PY		:= $(SRC_DIR)/train/main.py
+TEST_PY		:= $(SRC_DIR)/test.py
+
+.PHONY: train test
+
+train:
+	python $(MAIN_PY)
+
+test:
+	python $(TEST_PY)

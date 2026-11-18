@@ -1,0 +1,4 @@
+# AMD ROCm development builds for boi's Radeon RX 6650 XT (gfx1032).
+--index-url https://nightly.repo.amd.com/rocm/whl-next/
+--pre
+torch[device-gfx1032]

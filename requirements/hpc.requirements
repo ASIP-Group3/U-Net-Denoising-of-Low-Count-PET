@@ -1,0 +1,5 @@
+typing_extensions
+# Match UGent's protobuf module; W&B 0.28.1 drops protobuf 4 support.
+wandb==0.28.0
+protobuf==4.24.0
+tqdm
