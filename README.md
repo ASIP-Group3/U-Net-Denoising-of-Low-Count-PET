@@ -1,4 +1,4 @@
-# Practical Session 2: U-Net Denoising of Low-Count PET
+# Practical Session 3: U-Net Denoising of Low-Count PET
 
 Authors: Florence Muller, Boris Vervenne 
 

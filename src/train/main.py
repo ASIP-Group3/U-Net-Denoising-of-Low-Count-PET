@@ -4,7 +4,7 @@ import os
 import torch.nn as nn
 from Train import Train_Denoiser
 
-NAME_RUN = os.gentenv('RUN_NAME', 'unnamed')
+NAME_RUN = os.getenv('RUN_NAME', 'unnamed')
 CUDA_NAME = "cuda"
 
 DEBUG_MODE = os.getenv("DEBUG") == "1"       # If DEBUG_MODE enabled: test run initiated with # of samples = batch_size + 5

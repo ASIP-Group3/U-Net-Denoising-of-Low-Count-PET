@@ -1,10 +1,5 @@
 #!/bin/bash
 
-if [[ $# -ne 1 || -z "$1" ]]; then
-	echo "Usage: $0 <run-name>" >&2
-	exit 1
-fi
-
 # =========
 # SETTINGS
 # =========
@@ -13,8 +8,6 @@ fi
 JOB_NAME="ASIP3 - Training"
 LOGS_DIR="out/hpc"
 NOTIFY=true
-
-export RUN_NAME="$1"
 
 # resources
 CLUSTER="joltik"
@@ -30,6 +23,10 @@ QSUB_FLAGS=()
 
 if [[ "$NOTIFY" == true ]]; then
 	QSUB_FLAGS+=(-m ea)
+fi
+
+if [[ -v RUN_NAME ]]; then
+	QSUB_FLAGS+=(-v RUN_NAME)
 fi
 
 # ===========

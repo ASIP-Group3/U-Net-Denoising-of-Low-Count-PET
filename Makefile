@@ -38,22 +38,27 @@ venv-purge:
 # DATA
 # =====
 
+VSC_URL			:= login.hpc.ugent.be
+VSC_INPUT_DIR		:= /kyukon/data/gent/courses/2026/ASIP_E092841/input
+
 export DATA_DIR		?= data
 
 .PHONY: data-download
 
 data-download:
 	@ read -p "Enter username [vsc.....]: " username; \
-	rsync -avz --exclude='venvs/' $$username@login.hpc.ugent.be:/kyukon/data/gent/courses/2026/ASIP_E092841/input/P3_Denoising_Data/ $(DATA_DIR)
+	rsync -avz --exclude='venvs/' $$username@$(VSC_URL):$(VSC_INPUT_DIR)/P3_Denoising_Data/ $(DATA_DIR)
 
 # =========
 # NOTEBOOK
 # =========
 
+F_NOTEBOOK	:= $(SRC_DIR)/visualize.ipynb
+
 .PHONY: notebook
 
 notebook:
-	python -m notebook $(SRC_DIR)
+	python -m notebook $(F_NOTEBOOK)
 
 # =========
 # TRAINING

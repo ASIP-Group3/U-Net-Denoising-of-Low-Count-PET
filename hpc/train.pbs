@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -e
+
 cd "/kyukon/data/gent/courses/2026/ASIP_E092841/groups/group03/P3_files"
 source hpc/load.sh
 
