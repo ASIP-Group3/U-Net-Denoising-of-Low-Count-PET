@@ -3,15 +3,27 @@ import zarr         # type: ignore
 import torch
 import numpy as np
 
+from Preprocess import normalize_pet
+
 
 class Paired_Data_2D(torch.utils.data.Dataset):
 
-    def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE):
+    def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE,
+                 Scale_PET=False):
 
         if isinstance(Inp_Type, str) or len(Inp_Type) == 0:
             raise ValueError('Inp_Type must be a non-empty list of modality names')
         if Inp_Slices < 1 or Inp_Slices % 2 == 0:
             raise ValueError('Inp_Slices must be a positive odd number')
+
+        self.Scale_PET = Scale_PET
+        self.PET_Channels = [
+            index * Inp_Slices + offset
+            for index, Modality in enumerate(Inp_Type) if Modality.startswith('PET_')
+            for offset in range(Inp_Slices)
+        ]
+        if Scale_PET and (not self.PET_Channels or not Tgt_Type.startswith('PET_')):
+            raise ValueError('PET scaling requires a PET input modality and a PET target')
 
         self.Path_Zarr = str(Path_Zarr)
         # Only read metadata here. Each worker opens its own read-only store
@@ -90,8 +102,15 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
         # Group neighbouring slices by modality, preserving the configured order.
         Inp_Img = np.concatenate(
-            [Array[z1_Inp:z2_Inp, :, :] for Array in Inp_Arrays], axis=0)
+            [Array[z1_Inp:z2_Inp, :, :] for Array in Inp_Arrays], axis=0).astype(np.float32, copy=False)
         Tgt_Img = Tgt_Array[z1_Tgt:z2_Tgt, :, :]
+
+        PET_Scale = 1.0
+        if self.Scale_PET:
+            # Scale only PET channels, before batch padding can affect the data.
+            PET_Img, Tgt_Img, PET_Scale = normalize_pet(
+                Inp_Img[self.PET_Channels], Tgt_Img)
+            Inp_Img[self.PET_Channels] = PET_Img
 
         Inp_Img = torch.FloatTensor(Inp_Img)
         Tgt_Img = torch.FloatTensor(Tgt_Img)
@@ -99,14 +118,15 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         Item = {'Subj'     : Subj,
                 'SliceIdx' : SliceIdx,
                 'Inp_Img'  : Inp_Img,
-                'Tgt_Img'  : Tgt_Img
+                'Tgt_Img'  : Tgt_Img,
+                'PET_Scale': PET_Scale
                 }
 
         return Item
 
 
 def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
-                      Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False):
+                      Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False, Scale_PET=False):
 
     if Num_Workers < 0:
         raise ValueError('NUM_WORKERS must be non-negative')
@@ -122,7 +142,8 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         Tgt_Type = Tgt_Type,
                         Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
-                        DEBUG_MODE = DEBUG_MODE)
+                        DEBUG_MODE = DEBUG_MODE,
+                        Scale_PET = Scale_PET)
 
     Valid_Dataset = Paired_Data_2D(
                         Subj_List = Subj_Valid,
@@ -131,7 +152,8 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         Tgt_Type = Tgt_Type,
                         Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
-                        DEBUG_MODE = DEBUG_MODE)
+                        DEBUG_MODE = DEBUG_MODE,
+                        Scale_PET = Scale_PET)
 
     Loader_Options = {
         'batch_size': Batch_Size,

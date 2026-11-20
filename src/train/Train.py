@@ -10,6 +10,7 @@ import wandb
 
 from Dataloader import Define_DataLoader
 from Model import UNet, Count_Model_Params
+from Preprocess import denormalize_pet
 
 
 def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
@@ -40,7 +41,7 @@ def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
 
 @torch.no_grad()
 def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description, Image_Table=None):
-    """Return the sample-weighted mean loss, optionally collecting image comparisons."""
+    """Return mean loss in original PET units, optionally collecting comparisons."""
     DL_Model.eval()
     total_loss = 0
     total_samples = 0
@@ -53,13 +54,17 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
 
             with torch.amp.autocast("cuda") if MIXED_PRECISION else nullcontext():
                 CNN_Img = DL_Model(Inp_Img)
-                LossVal = LossFunction(CNN_Img, Tgt_Img)
-                if Image_Table is not None:
-                    # Measure each slice before any display normalization.
-                    Image_Losses = [
-                        LossFunction(CNN_Img[index:index + 1], Tgt_Img[index:index + 1]).item()
-                        for index in range(Inp_Img.shape[0])
-                    ]
+
+            # Restore both sides with the input-derived scale, outside autocast.
+            CNN_Img = denormalize_pet(CNN_Img, Batch['PET_Scale'])
+            Tgt_Img = denormalize_pet(Tgt_Img, Batch['PET_Scale'])
+            LossVal = LossFunction(CNN_Img, Tgt_Img)
+            if Image_Table is not None:
+                # Measure each slice in PET units before display normalization.
+                Image_Losses = [
+                    LossFunction(CNN_Img[index:index + 1], Tgt_Img[index:index + 1]).item()
+                    for index in range(Inp_Img.shape[0])
+                ]
 
             batch_samples = Inp_Img.shape[0]
             total_loss += LossVal.item() * batch_samples
@@ -78,7 +83,7 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
 def Train_Denoiser(
         DEBUG_MODE, NAME_RUN, CUDA_NAME, Subj_Train, Subj_Valid, Inp_Slices, Inp_Type, Tgt_Type, Path_Zarr, Path_Ckpt,
         Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run,
-        Num_Workers=4, Prefetch_Factor=2):
+        Num_Workers=4, Prefetch_Factor=2, Scale_PET=False):
 
     ## GENERAL SET-UP ---------------------------------------
 
@@ -147,7 +152,8 @@ def Train_Denoiser(
     Pin_Memory = Device.type == 'cuda'  # Also covers AMD GPUs via ROCm.
     Train_Loader, Valid_Loader = Define_DataLoader(
         DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
-        Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory)
+        Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
+        Scale_PET=Scale_PET)
 
 
     ## INITIALIZATION ------------------------------------------------
@@ -178,6 +184,8 @@ def Train_Denoiser(
         'persistent_workers': Num_Workers > 0,
         'residual_input_type': Inp_Type[Residual_Input] if With_Residual_Connection else None,
         'residual_channel': Residual_Channel if With_Residual_Connection else None,
+        'optimization_loss_units': 'normalized_pet' if Scale_PET else 'original_pet',
+        'reported_loss_units': 'original_pet',
     })
     Run.define_metric('epoch')
     for Metric_Group in ('loss/*', 'parameters/*', 'time/*', 'final/*'):
@@ -229,8 +237,12 @@ def Train_Denoiser(
 
             Scheduler.step()
 
-            # Train loss: update metrics
-            train_loss_per_batch = LossVal.item()
+            # Optimize in normalized units; report losses in original PET units.
+            with torch.no_grad():
+                train_loss_per_batch = LossFunction(
+                    denormalize_pet(CNN_Img.detach(), Train_Batch['PET_Scale']),
+                    denormalize_pet(Tgt_Img, Train_Batch['PET_Scale']),
+                ).item()
             train_batch_samples = Inp_Img.shape[0]
             train_loss_per_epoch += train_loss_per_batch * train_batch_samples
             train_sample_number += train_batch_samples
@@ -298,7 +310,8 @@ def Train_Denoiser(
     if DEBUG_MODE:
         Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
             False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
-            Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory)
+            Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
+            Scale_PET=Scale_PET)
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 

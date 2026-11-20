@@ -21,8 +21,11 @@ def main():
     Subj_Test = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21", "Mouse_PSMA_09"]
 
     Inp_Slices = 3
-    Inp_Type = ["PET_10"]  # e.g. ["PET_25", "CT"] or ["PET_10", "PET_25", "CT"]
+    Inp_Type = ["PET_10", "CT"]  # e.g. ["PET_25", "CT"] or ["PET_10", "PET_25", "CT"]
     Tgt_Type = "PET_100"
+
+    # Pre-processing options
+    Scale_PET = True
 
     Path_Zarr = pathlib.Path(os.environ['DATA_DIR']) / 'MouseData_zarr'
     Path_Ckpt = pathlib.Path(os.environ['CHECKPOINTS_DIR'])
@@ -58,6 +61,7 @@ def main():
             'input_slices': Inp_Slices,
             'input_type': Inp_Type,
             'target_type': Tgt_Type,
+            'scale_pet': Scale_PET,
             'feature_channels': Feature_Channels,
             'with_skip': With_Skip,
             'with_residual_connection': With_Residual_Connection,
@@ -90,6 +94,7 @@ def main():
             Run,
             Num_Workers=Num_Workers,
             Prefetch_Factor=Prefetch_Factor,
+            Scale_PET=Scale_PET,
         )
 
 
