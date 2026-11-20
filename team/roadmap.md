@@ -8,9 +8,9 @@
 
 ## 2. Pre-processing
 
-- [ ] Crop images to region of interest.
-- [ ] Scale PET intensities.
-- [ ] Scale CT intensities.
+- [x] Crop images to region of interest.
+- [x] Scale PET intensities.
+- [x] Scale CT intensities.
 
 ## 3. Training settings
 

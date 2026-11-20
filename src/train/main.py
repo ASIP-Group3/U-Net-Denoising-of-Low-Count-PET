@@ -25,7 +25,7 @@ def main():
     Tgt_Type = "PET_100"
 
     # Pre-processing options
-    Crop_ROI = True  # PET foreground crop after ten erosions; discard crops below 32 x 32.
+    Crop_ROI = True
     Scale_PET = True
     Scale_CT = True
 
