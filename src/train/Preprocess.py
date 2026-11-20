@@ -2,6 +2,21 @@ import numpy as np
 import torch
 
 
+def normalize_ct(inp_img):
+    """Clip CT input channels to [-1000, 2200] HU and scale to [0, 1].
+
+    Use the same fixed window as src/visualize.ipynb across all slices and
+    subjects. NaN and negative infinity map to air (0); positive infinity
+    maps to the upper window bound (1). Returns a new float32 array.
+    """
+    MIN_HU = -1000.0
+    MAX_HU = 2200.0
+
+    inp_img = np.asarray(inp_img, dtype=np.float32)
+    inp_img = np.nan_to_num(inp_img, nan=MIN_HU, posinf=MAX_HU, neginf=MIN_HU)
+    return (np.clip(inp_img, MIN_HU, MAX_HU) - MIN_HU) / (MAX_HU - MIN_HU)
+
+
 def normalize_pet(inp_img, tgt_img):
     """Scale a PET input stack and its target using the positive input mean.
 

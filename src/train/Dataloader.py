@@ -3,13 +3,13 @@ import zarr         # type: ignore
 import torch
 import numpy as np
 
-from Preprocess import normalize_pet
+from Preprocess import normalize_ct, normalize_pet
 
 
 class Paired_Data_2D(torch.utils.data.Dataset):
 
     def __init__(self, Subj_List, Path_Zarr, Inp_Type, Tgt_Type, Inp_Slices, Batch_Size, DEBUG_MODE,
-                 Scale_PET=False):
+                 Scale_PET=False, Scale_CT=False):
 
         if isinstance(Inp_Type, str) or len(Inp_Type) == 0:
             raise ValueError('Inp_Type must be a non-empty list of modality names')
@@ -24,6 +24,13 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         ]
         if Scale_PET and (not self.PET_Channels or not Tgt_Type.startswith('PET_')):
             raise ValueError('PET scaling requires a PET input modality and a PET target')
+
+        self.Scale_CT = Scale_CT
+        self.CT_Channels = [
+            index * Inp_Slices + offset
+            for index, Modality in enumerate(Inp_Type) if Modality == 'CT'
+            for offset in range(Inp_Slices)
+        ]
 
         self.Path_Zarr = str(Path_Zarr)
         # Only read metadata here. Each worker opens its own read-only store
@@ -112,6 +119,9 @@ class Paired_Data_2D(torch.utils.data.Dataset):
                 Inp_Img[self.PET_Channels], Tgt_Img)
             Inp_Img[self.PET_Channels] = PET_Img
 
+        if self.Scale_CT and self.CT_Channels:
+            Inp_Img[self.CT_Channels] = normalize_ct(Inp_Img[self.CT_Channels])
+
         Inp_Img = torch.FloatTensor(Inp_Img)
         Tgt_Img = torch.FloatTensor(Tgt_Img)
 
@@ -126,7 +136,7 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
 
 def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
-                      Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False, Scale_PET=False):
+                      Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False, Scale_PET=False, Scale_CT=False):
 
     if Num_Workers < 0:
         raise ValueError('NUM_WORKERS must be non-negative')
@@ -143,7 +153,8 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
                         DEBUG_MODE = DEBUG_MODE,
-                        Scale_PET = Scale_PET)
+                        Scale_PET = Scale_PET,
+                        Scale_CT = Scale_CT)
 
     Valid_Dataset = Paired_Data_2D(
                         Subj_List = Subj_Valid,
@@ -153,7 +164,8 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         Inp_Slices = Inp_Slices,
                         Batch_Size = Batch_Size,
                         DEBUG_MODE = DEBUG_MODE,
-                        Scale_PET = Scale_PET)
+                        Scale_PET = Scale_PET,
+                        Scale_CT = Scale_CT)
 
     Loader_Options = {
         'batch_size': Batch_Size,

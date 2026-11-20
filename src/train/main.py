@@ -26,6 +26,7 @@ def main():
 
     # Pre-processing options
     Scale_PET = True
+    Scale_CT = True
 
     Path_Zarr = pathlib.Path(os.environ['DATA_DIR']) / 'MouseData_zarr'
     Path_Ckpt = pathlib.Path(os.environ['CHECKPOINTS_DIR'])
@@ -62,6 +63,7 @@ def main():
             'input_type': Inp_Type,
             'target_type': Tgt_Type,
             'scale_pet': Scale_PET,
+            'scale_ct': Scale_CT,
             'feature_channels': Feature_Channels,
             'with_skip': With_Skip,
             'with_residual_connection': With_Residual_Connection,
@@ -95,6 +97,7 @@ def main():
             Num_Workers=Num_Workers,
             Prefetch_Factor=Prefetch_Factor,
             Scale_PET=Scale_PET,
+            Scale_CT=Scale_CT,
         )
 
 

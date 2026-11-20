@@ -83,7 +83,7 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
 def Train_Denoiser(
         DEBUG_MODE, NAME_RUN, CUDA_NAME, Subj_Train, Subj_Valid, Inp_Slices, Inp_Type, Tgt_Type, Path_Zarr, Path_Ckpt,
         Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run,
-        Num_Workers=4, Prefetch_Factor=2, Scale_PET=False):
+        Num_Workers=4, Prefetch_Factor=2, Scale_PET=False, Scale_CT=False):
 
     ## GENERAL SET-UP ---------------------------------------
 
@@ -153,7 +153,7 @@ def Train_Denoiser(
     Train_Loader, Valid_Loader = Define_DataLoader(
         DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
         Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
-        Scale_PET=Scale_PET)
+        Scale_PET=Scale_PET, Scale_CT=Scale_CT)
 
 
     ## INITIALIZATION ------------------------------------------------
@@ -311,7 +311,7 @@ def Train_Denoiser(
         Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
             False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
             Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
-            Scale_PET=Scale_PET)
+            Scale_PET=Scale_PET, Scale_CT=Scale_CT)
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 
