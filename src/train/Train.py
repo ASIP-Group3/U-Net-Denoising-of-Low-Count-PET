@@ -13,6 +13,21 @@ from Model import UNet, Count_Model_Params
 from Preprocess import denormalize_pet
 
 
+def Calculate_Loss(LossFunction, Prediction, Target, Spatial_Shapes=None):
+    """Average over real crops, excluding the padding used for GPU batching."""
+    if Spatial_Shapes is None:
+        return LossFunction(Prediction, Target)
+
+    Losses = []
+    for index, (Height, Width) in enumerate(Spatial_Shapes):
+        Top = (Target.shape[-2] - Height) // 2
+        Left = (Target.shape[-1] - Width) // 2
+        Region = (slice(index, index + 1), slice(None),
+                  slice(Top, Top + Height), slice(Left, Left + Width))
+        Losses.append(LossFunction(Prediction[Region], Target[Region]))
+    return torch.stack(Losses).mean()
+
+
 def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
     Target_Images = Tgt_Img.detach().float().cpu().numpy()[:, 0]
     Predicted_Images = CNN_Img.detach().float().cpu().numpy()[:, 0]
@@ -20,6 +35,12 @@ def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
     for index, (Target, Prediction) in enumerate(zip(Target_Images, Predicted_Images)):
         Subject = str(Batch['Subj'][index])
         Slice = int(Batch['SliceIdx'][index])
+        if 'Spatial_Shape' in Batch:
+            Height, Width = Batch['Spatial_Shape'][index]
+            Top = (Target.shape[-2] - Height) // 2
+            Left = (Target.shape[-1] - Width) // 2
+            Target = Target[Top:Top + Height, Left:Left + Width]
+            Prediction = Prediction[Top:Top + Height, Left:Left + Width]
 
         # Use the same intensity window for each target/prediction pair.
         Images = np.stack((Target, Prediction))
@@ -58,11 +79,15 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
             # Restore both sides with the input-derived scale, outside autocast.
             CNN_Img = denormalize_pet(CNN_Img, Batch['PET_Scale'])
             Tgt_Img = denormalize_pet(Tgt_Img, Batch['PET_Scale'])
-            LossVal = LossFunction(CNN_Img, Tgt_Img)
+            Spatial_Shapes = Batch.get('Spatial_Shape')
+            LossVal = Calculate_Loss(LossFunction, CNN_Img, Tgt_Img, Spatial_Shapes)
             if Image_Table is not None:
                 # Measure each slice in PET units before display normalization.
                 Image_Losses = [
-                    LossFunction(CNN_Img[index:index + 1], Tgt_Img[index:index + 1]).item()
+                    Calculate_Loss(
+                        LossFunction, CNN_Img[index:index + 1], Tgt_Img[index:index + 1],
+                        Spatial_Shapes[index:index + 1] if Spatial_Shapes is not None else None,
+                    ).item()
                     for index in range(Inp_Img.shape[0])
                 ]
 
@@ -83,7 +108,7 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
 def Train_Denoiser(
         DEBUG_MODE, NAME_RUN, CUDA_NAME, Subj_Train, Subj_Valid, Inp_Slices, Inp_Type, Tgt_Type, Path_Zarr, Path_Ckpt,
         Feature_Channels, With_Skip, With_Residual_Connection, LossFunction, Num_Epochs, Batch_Size, Optim_Learn_Rate, Scheduler_Gamma, Resume_Ckpt, Run,
-        Num_Workers=4, Prefetch_Factor=2, Scale_PET=False, Scale_CT=False):
+        Num_Workers=4, Prefetch_Factor=2, Scale_PET=False, Scale_CT=False, Crop_ROI=False):
 
     ## GENERAL SET-UP ---------------------------------------
 
@@ -153,7 +178,8 @@ def Train_Denoiser(
     Train_Loader, Valid_Loader = Define_DataLoader(
         DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
         Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
-        Scale_PET=Scale_PET, Scale_CT=Scale_CT)
+        Scale_PET=Scale_PET, Scale_CT=Scale_CT, Crop_ROI=Crop_ROI,
+        ROI_Min_Size=2 ** len(Feature_Channels))  # Supplement 1.2: 2 ** (encoding blocks + 1).
 
 
     ## INITIALIZATION ------------------------------------------------
@@ -186,6 +212,7 @@ def Train_Denoiser(
         'residual_channel': Residual_Channel if With_Residual_Connection else None,
         'optimization_loss_units': 'normalized_pet' if Scale_PET else 'original_pet',
         'reported_loss_units': 'original_pet',
+        'batch_spatial_shape': Train_Loader.collate_fn.Pad_Size,
     })
     Run.define_metric('epoch')
     for Metric_Group in ('loss/*', 'parameters/*', 'time/*', 'final/*'):
@@ -218,20 +245,21 @@ def Train_Denoiser(
             # Load data
             Inp_Img = Train_Batch['Inp_Img'].to(Device, non_blocking=Pin_Memory)
             Tgt_Img = Train_Batch['Tgt_Img'].to(Device, non_blocking=Pin_Memory)
+            Spatial_Shapes = Train_Batch.get('Spatial_Shape')
 
             # Perform training
             Optimizer.zero_grad()
             if MIXED_PRECISION:
                 with torch.amp.autocast("cuda"):
                     CNN_Img = DL_Model(Inp_Img)
-                    LossVal = LossFunction(CNN_Img, Tgt_Img)
+                    LossVal = Calculate_Loss(LossFunction, CNN_Img, Tgt_Img, Spatial_Shapes)
                 GradScaler.scale(LossVal).backward()
                 GradScaler.step(Optimizer)
                 GradScaler.update()
 
             else:
                 CNN_Img = DL_Model(Inp_Img)
-                LossVal = LossFunction(CNN_Img, Tgt_Img)
+                LossVal = Calculate_Loss(LossFunction, CNN_Img, Tgt_Img, Spatial_Shapes)
                 LossVal.backward()
                 Optimizer.step()
 
@@ -239,9 +267,11 @@ def Train_Denoiser(
 
             # Optimize in normalized units; report losses in original PET units.
             with torch.no_grad():
-                train_loss_per_batch = LossFunction(
+                train_loss_per_batch = Calculate_Loss(
+                    LossFunction,
                     denormalize_pet(CNN_Img.detach(), Train_Batch['PET_Scale']),
                     denormalize_pet(Tgt_Img, Train_Batch['PET_Scale']),
+                    Spatial_Shapes,
                 ).item()
             train_batch_samples = Inp_Img.shape[0]
             train_loss_per_epoch += train_loss_per_batch * train_batch_samples
@@ -311,7 +341,8 @@ def Train_Denoiser(
         Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
             False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
             Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
-            Scale_PET=Scale_PET, Scale_CT=Scale_CT)
+            Scale_PET=Scale_PET, Scale_CT=Scale_CT, Crop_ROI=Crop_ROI,
+            ROI_Min_Size=2 ** len(Feature_Channels))
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 

@@ -25,6 +25,7 @@ def main():
     Tgt_Type = "PET_100"
 
     # Pre-processing options
+    Crop_ROI = True  # PET foreground crop after ten erosions; discard crops below 32 x 32.
     Scale_PET = True
     Scale_CT = True
 
@@ -62,6 +63,7 @@ def main():
             'input_slices': Inp_Slices,
             'input_type': Inp_Type,
             'target_type': Tgt_Type,
+            'crop_roi': Crop_ROI,
             'scale_pet': Scale_PET,
             'scale_ct': Scale_CT,
             'feature_channels': Feature_Channels,
@@ -98,6 +100,7 @@ def main():
             Prefetch_Factor=Prefetch_Factor,
             Scale_PET=Scale_PET,
             Scale_CT=Scale_CT,
+            Crop_ROI=Crop_ROI,
         )
 
 

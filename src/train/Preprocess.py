@@ -2,6 +2,29 @@ import numpy as np
 import torch
 
 
+def pet_roi_bounds(inp_img, min_size=32):
+    """Return the PET foreground bounding box after ten binary erosions.
+
+    Combine the non-zero foreground of the PET input slices into one 2D mask.
+    Use a cross-shaped neighbourhood for erosion. Empty masks and crops smaller
+    than min_size in either dimension are rejected, as in Supplement 1.2.
+    """
+    mask = np.any(np.isfinite(inp_img) & (inp_img > 0), axis=0)
+    for _ in range(10):
+        padded = np.pad(mask, 1, constant_values=False)
+        mask = (padded[1:-1, 1:-1] & padded[:-2, 1:-1] & padded[2:, 1:-1]
+                & padded[1:-1, :-2] & padded[1:-1, 2:])
+
+    rows, cols = np.nonzero(mask)
+    if rows.size == 0:
+        return None
+    top, bottom = int(rows.min()), int(rows.max()) + 1
+    left, right = int(cols.min()), int(cols.max()) + 1
+    if bottom - top < min_size or right - left < min_size:
+        return None
+    return slice(top, bottom), slice(left, right)
+
+
 def normalize_ct(inp_img):
     """Clip CT input channels to [-1000, 2200] HU and scale to [0, 1].
 
