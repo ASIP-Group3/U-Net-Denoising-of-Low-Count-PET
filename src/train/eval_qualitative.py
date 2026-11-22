@@ -128,7 +128,7 @@ def plot_qualitative_comparison(
     pet100,
     view="transverse",
     slice_idx=None,
-    out_dir="eval_plots",
+    out_dir="out/eval_plots",
 ):
     """Génère la figure complète : images, cartes d'erreur absolue et profil d'intensité."""
     os.makedirs(out_dir, exist_ok=True)
