@@ -1,0 +1,299 @@
+import os
+import pathlib
+import numpy as np
+import torch
+import zarr
+import matplotlib.pyplot as plt
+import mpl_toolkits.axes_grid1
+
+from Model import UNet
+from Preprocess import normalize_pet, normalize_ct, denormalize_pet, pet_roi_bounds
+
+
+def load_model(ckpt_path, in_channels, device):
+    """Charge l'architecture UNet exacte du projet et ses poids sauvegardés."""
+    feature_channels = [in_channels, 32, 64, 128, 256]
+    # Le canal résiduel correspond toujours à la coupe centrale du premier input PET (index 1 pour Inp_Slices=3)
+    model = UNet(
+        Feature_Channels=feature_channels,
+        With_Skip=True,
+        With_Residual_Connection=True,
+        Residual_Channel=1,
+    ).to(device)
+
+    checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
+    state_dict = checkpoint.get("Best_State", checkpoint.get("DL_Model", checkpoint))
+    model.load_state_dict(state_dict)
+    model.eval()
+    return model
+
+
+@torch.no_grad()
+def predict_full_volume(
+    model,
+    subject_group,
+    inp_type,
+    device,
+    inp_slices=3,
+    crop_roi=True,
+    scale_pet=True,
+    scale_ct=True,
+):
+    """Reconstruit le volume 3D complet coupe par coupe dans les unités TEP d'origine."""
+    tgt_shape = subject_group["PET_100"].shape  # [Depth, Height, Width]
+    depth, height, width = tgt_shape
+    pred_volume = np.full(tgt_shape, np.nan, dtype=np.float32)
+
+    roi_min_size = 2**5  # 32 (2 ** len(Feature_Channels))
+    pad = inp_slices // 2
+
+    pet_volumes = [subject_group[mod][:] for mod in inp_type if mod.startswith("PET_")]
+    inp_arrays = [subject_group[mod] for mod in inp_type]
+
+    pet_channels = [
+        idx * inp_slices + offset
+        for idx, mod in enumerate(inp_type)
+        if mod.startswith("PET_")
+        for offset in range(inp_slices)
+    ]
+    ct_channels = [
+        idx * inp_slices + offset
+        for idx, mod in enumerate(inp_type)
+        if mod == "CT"
+        for offset in range(inp_slices)
+    ]
+
+    for slice_idx in range(pad, depth - pad):
+        if crop_roi:
+            pet_stack = np.concatenate(
+                [
+                    vol[slice_idx - pad : slice_idx + pad + 1, :, :]
+                    for vol in pet_volumes
+                ],
+                axis=0,
+            )
+            roi = pet_roi_bounds(pet_stack, min_size=roi_min_size)
+            if roi is None:
+                continue
+            rows, cols = roi
+        else:
+            rows, cols = slice(0, height), slice(0, width)
+
+        inp_img = np.concatenate(
+            [
+                arr[slice_idx - pad : slice_idx + pad + 1, rows, cols]
+                for arr in inp_arrays
+            ],
+            axis=0,
+        ).astype(np.float32)
+        dummy_tgt = np.zeros((1, inp_img.shape[1], inp_img.shape[2]), dtype=np.float32)
+
+        pet_scale = 1.0
+        if scale_pet:
+            inp_img[pet_channels], _, pet_scale = normalize_pet(
+                inp_img[pet_channels], dummy_tgt
+            )
+        if scale_ct and ct_channels:
+            inp_img[ct_channels] = normalize_ct(inp_img[ct_channels])
+
+        tensor_inp = torch.from_numpy(inp_img).unsqueeze(0).to(device)
+        pred_tensor = model(tensor_inp)
+        pred_denorm = denormalize_pet(pred_tensor, [pet_scale]).squeeze().cpu().numpy()
+
+        pred_volume[slice_idx, rows, cols] = pred_denorm
+
+    return pred_volume
+
+
+def extract_slice(vol, view, idx=None):
+    """Extrait une coupe 2D selon la logique de visualize.ipynb."""
+    if view == "transverse":
+        i = vol.shape[0] // 2 if idx is None else idx
+        return vol[i, :, :], i
+    elif view == "coronal":
+        i = vol.shape[1] // 2 if idx is None else idx
+        return vol[:, i, :], i
+    elif view == "sagittal":
+        i = vol.shape[2] // 2 if idx is None else idx
+        return vol[:, :, i], i
+    raise ValueError(f"Vue inconnue : {view}")
+
+
+def plot_qualitative_comparison(
+    subj_id,
+    pet10,
+    ct,
+    pred_pet_only,
+    pred_ct_int,
+    pet100,
+    view="transverse",
+    slice_idx=None,
+    out_dir="eval_plots",
+):
+    """Génère la figure complète : images, cartes d'erreur absolue et profil d'intensité."""
+    os.makedirs(out_dir, exist_ok=True)
+
+    s_pet10, idx = extract_slice(pet10, view, slice_idx)
+    s_ct, _ = extract_slice(ct, view, idx)
+    s_only, _ = extract_slice(pred_pet_only, view, idx)
+    s_ct_int, _ = extract_slice(pred_ct_int, view, idx)
+    s_gt, _ = extract_slice(pet100, view, idx)
+
+    # Remplacer les NaN (hors ROI) par 0 pour un affichage propre
+    s_only_disp = np.nan_to_num(s_only, nan=0.0)
+    s_ct_int_disp = np.nan_to_num(s_ct_int, nan=0.0)
+
+    # Cartes d'erreur absolue |Prédiction - Ground Truth|
+    err_only = np.abs(s_only_disp - s_gt)
+    err_ct_int = np.abs(s_ct_int_disp - s_gt)
+
+    fig = plt.figure(figsize=(18, 10))
+    gs = fig.add_gridspec(2, 5, height_ratios=[1.2, 1.0], hspace=0.32, wspace=0.25)
+
+    # --- Ligne 1 : Modalités et Prédictions ---
+    top_imgs = [s_pet10, s_only_disp, s_ct_int_disp, s_gt, s_ct]
+    top_titles = [
+        f"Input Low-Dose\n(PET 10%)",
+        f"Baseline Model\n(PET-Only)",
+        f"CT-Integrated Model\n(PET 10% + CT)",
+        f"Ground Truth\n(PET 100%)",
+        f"Anatomical Reference\n(CT)",
+    ]
+
+    for col, (img, title) in enumerate(zip(top_imgs, top_titles)):
+        ax = fig.add_subplot(gs[0, col])
+        cmap, vmin, vmax = (
+            ("gray", -1000, 2200)
+            if "CT)" in title and "PET" not in title
+            else ("gray_r", 0, 4)
+        )
+        im = ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax)
+        ax.set_title(title, fontsize=10, fontweight="bold")
+        ax.axis("off")
+        divider = mpl_toolkits.axes_grid1.make_axes_locatable(ax)
+        cax = divider.append_axes("bottom", size="5%", pad=0.06)
+        plt.colorbar(im, cax=cax, orientation="horizontal")
+
+    # --- Ligne 2 (Gauche) : Cartes d'erreur absolue ---
+    err_imgs = [err_only, err_ct_int]
+    err_titles = [
+        "Absolute Error\n|PET-Only - GT|",
+        "Absolute Error\n|CT-Integrated - GT|",
+    ]
+    for col, (e_img, e_title) in enumerate(zip(err_imgs, err_titles)):
+        ax = fig.add_subplot(gs[1, col])
+        im = ax.imshow(e_img, cmap="hot", vmin=0, vmax=1.5)
+        ax.set_title(e_title, fontsize=10, fontweight="bold")
+        ax.axis("off")
+        divider = mpl_toolkits.axes_grid1.make_axes_locatable(ax)
+        cax = divider.append_axes("bottom", size="5%", pad=0.06)
+        plt.colorbar(im, cax=cax, orientation="horizontal")
+
+    # --- Ligne 2 (Droite) : Profil d'intensité spatiale sur la ligne centrale ---
+    ax_prof = fig.add_subplot(gs[1, 2:])
+    mid_row = s_gt.shape[0] // 2
+    x_coords = np.arange(s_gt.shape[1])
+
+    ax_prof.plot(
+        x_coords, s_gt[mid_row, :], "k-", lw=2.2, label="Ground Truth (PET 100%)"
+    )
+    ax_prof.plot(
+        x_coords,
+        s_pet10[mid_row, :],
+        color="gray",
+        linestyle=":",
+        alpha=0.75,
+        label="Input (PET 10%)",
+    )
+    ax_prof.plot(
+        x_coords,
+        s_only_disp[mid_row, :],
+        color="darkorange",
+        linestyle="--",
+        lw=1.6,
+        label="PET-Only Baseline",
+    )
+    ax_prof.plot(
+        x_coords,
+        s_ct_int_disp[mid_row, :],
+        color="crimson",
+        lw=2.0,
+        label="CT-Integrated",
+    )
+
+    ax_prof.set_title(
+        f"Spatial Intensity Profile (Row {mid_row}) — {subj_id} ({view}, slice {idx})",
+        fontsize=10,
+        fontweight="bold",
+    )
+    ax_prof.set_xlabel("Voxel Coordinate")
+    ax_prof.set_ylabel("PET Intensity (Original Units)")
+    ax_prof.legend(loc="upper right", frameon=True, fontsize=9)
+    ax_prof.grid(True, linestyle="--", alpha=0.4)
+
+    fig.suptitle(
+        f"[18F]FDG Qualitative Evaluation: {subj_id} ({view.capitalize()} View, Slice {idx})",
+        fontsize=13,
+        fontweight="bold",
+        y=0.98,
+    )
+    save_path = pathlib.Path(out_dir) / f"{subj_id}_{view}_slice{idx}.png"
+    plt.savefig(save_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Sauvegardé : {save_path}")
+
+
+def main():
+    # 1. Configuration des chemins (utilise tes variables d'environnement habituelles)
+    data_dir = pathlib.Path(os.environ["DATA_DIR"]) / "MouseData_zarr"
+    ckpt_dir = pathlib.Path(os.environ["CHECKPOINTS_DIR"])
+
+    # Noms a adapter selon tes checkpoints sauvegardés
+    ckpt_pet_only = ckpt_dir / "pet_only_run.pt"
+    ckpt_ct_integrated = ckpt_dir / "ct_integrated_run.pt"
+
+    device = torch.device(
+        "cuda"
+        if torch.cuda.is_available()
+        else ("mps" if torch.backends.mps.is_available() else "cpu")
+    )
+    print(f"Exécution sur : {device}")
+
+    # 2. Chargement des deux modèles (3 canaux pour PET-only, 6 canaux pour PET+CT avec Inp_Slices=3)
+    model_pet_only = load_model(ckpt_pet_only, in_channels=3, device=device)
+    model_ct_int = load_model(ckpt_ct_integrated, in_channels=6, device=device)
+
+    # 3. Ouverture du dataset Zarr et évaluation sur les sujets de test [18F]FDG
+    zf = zarr.open(str(data_dir), mode="r")
+    test_subjects_fdg = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21"]
+
+    for subj in test_subjects_fdg:
+        print(f"\nTraitement de {subj}...")
+        group = zf[subj]
+
+        pred_only = predict_full_volume(
+            model_pet_only, group, inp_type=["PET_10"], device=device
+        )
+        pred_ct = predict_full_volume(
+            model_ct_int, group, inp_type=["PET_10", "CT"], device=device
+        )
+
+        pet10 = group["PET_10"][:]
+        ct = group["CT"][:]
+        pet100 = group["PET_100"][:]
+
+        for view in ("transverse", "coronal", "sagittal"):
+            plot_qualitative_comparison(
+                subj_id=subj,
+                pet10=pet10,
+                ct=ct,
+                pred_pet_only=pred_only,
+                pred_ct_int=pred_ct,
+                pet100=pet100,
+                view=view,
+                slice_idx=None,  # Coupe centrale par défaut (comme dans visualize.ipynb)
+            )
+
+
+if __name__ == "__main__":
+    main()
