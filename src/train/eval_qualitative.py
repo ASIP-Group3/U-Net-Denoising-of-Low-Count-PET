@@ -3,6 +3,10 @@ import pathlib
 import numpy as np
 import torch
 import zarr
+import matplotlib
+
+# Figures are saved to disk; avoid Tkinter GUI objects and thread-bound cleanup.
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mpl_toolkits.axes_grid1
 
