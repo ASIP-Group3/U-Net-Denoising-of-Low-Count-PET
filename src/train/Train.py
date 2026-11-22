@@ -5,12 +5,11 @@ import numpy as np
 from contextlib import nullcontext
 from time import perf_counter
 from tqdm import tqdm
-from PIL import Image
-import wandb
 
 from Dataloader import Define_DataLoader
 from Model import UNet, Count_Model_Params
 from Preprocess import denormalize_pet
+from Visualize import Visualization_Images
 
 
 def Calculate_Loss(LossFunction, Prediction, Target, Spatial_Shapes=None):
@@ -28,40 +27,8 @@ def Calculate_Loss(LossFunction, Prediction, Target, Spatial_Shapes=None):
     return torch.stack(Losses).mean()
 
 
-def Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses):
-    Target_Images = Tgt_Img.detach().float().cpu().numpy()[:, 0]
-    Predicted_Images = CNN_Img.detach().float().cpu().numpy()[:, 0]
-
-    for index, (Target, Prediction) in enumerate(zip(Target_Images, Predicted_Images)):
-        Subject = str(Batch['Subj'][index])
-        Slice = int(Batch['SliceIdx'][index])
-        if 'Spatial_Shape' in Batch:
-            Height, Width = Batch['Spatial_Shape'][index]
-            Top = (Target.shape[-2] - Height) // 2
-            Left = (Target.shape[-1] - Width) // 2
-            Target = Target[Top:Top + Height, Left:Left + Width]
-            Prediction = Prediction[Top:Top + Height, Left:Left + Width]
-
-        # Use the same intensity window for each target/prediction pair.
-        Images = np.stack((Target, Prediction))
-        Display_Min = float(Images.min())
-        Display_Max = float(Images.max())
-        if Display_Max > Display_Min:
-            Display_Images = np.rint((Images - Display_Min) / (Display_Max - Display_Min) * 255).astype(np.uint8)
-        else:
-            Display_Images = np.zeros_like(Images, dtype=np.uint8)
-
-        # PIL images preserve this shared scaling when passed to W&B.
-        Image_Table.add_data(
-            Subject, Slice,
-            wandb.Image(Image.fromarray(Display_Images[0]), caption=f'{Subject}, slice {Slice}: target'),
-            wandb.Image(Image.fromarray(Display_Images[1]), caption=f'{Subject}, slice {Slice}: prediction'),
-            Image_Losses[index],
-        )
-
-
 @torch.no_grad()
-def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description, Image_Table=None):
+def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISION, Description, Images=None):
     """Return mean loss in original PET units, optionally collecting comparisons."""
     DL_Model.eval()
     total_loss = 0
@@ -81,23 +48,14 @@ def Evaluate_Denoiser(DL_Model, Data_Loader, LossFunction, Device, MIXED_PRECISI
             Tgt_Img = denormalize_pet(Tgt_Img, Batch['PET_Scale'])
             Spatial_Shapes = Batch.get('Spatial_Shape')
             LossVal = Calculate_Loss(LossFunction, CNN_Img, Tgt_Img, Spatial_Shapes)
-            if Image_Table is not None:
-                # Measure each slice in PET units before display normalization.
-                Image_Losses = [
-                    Calculate_Loss(
-                        LossFunction, CNN_Img[index:index + 1], Tgt_Img[index:index + 1],
-                        Spatial_Shapes[index:index + 1] if Spatial_Shapes is not None else None,
-                    ).item()
-                    for index in range(Inp_Img.shape[0])
-                ]
 
             batch_samples = Inp_Img.shape[0]
             total_loss += LossVal.item() * batch_samples
             total_samples += batch_samples
             Progress.set_postfix(loss=f'{total_loss / total_samples:.6f}')
 
-            if Image_Table is not None:
-                Add_Images_to_Table(Image_Table, Batch, Tgt_Img, CNN_Img, Image_Losses)
+            if Images is not None:
+                Images.add_batch(Batch, CNN_Img, Data_Loader.dataset)
 
     if total_samples == 0:
         raise ValueError(f'{Description}: cannot evaluate an empty dataset')
@@ -346,23 +304,20 @@ def Train_Denoiser(
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 
-    Image_Columns = ['subject', 'slice', 'target', 'prediction', 'loss']
-    Final_Train_Images = wandb.Table(columns=Image_Columns)
-    Final_Valid_Images = wandb.Table(columns=Image_Columns)
+    Final_Images = Visualization_Images(Path_Zarr, Tgt_Type)
 
     Final_Train_Loss = Evaluate_Denoiser(
         DL_Model, Final_Train_Loader, LossFunction, Device, MIXED_PRECISION,
-        'Final training loss', Image_Table=Final_Train_Images)
+        'Final training loss', Images=Final_Images)
     Final_Valid_Loss = Evaluate_Denoiser(
         DL_Model, Final_Valid_Loader, LossFunction, Device, MIXED_PRECISION,
-        'Final validation loss', Image_Table=Final_Valid_Images)
+        'Final validation loss', Images=Final_Images)
 
     Run.log({
         'epoch': Num_Epochs,
         'final/train_loss': Final_Train_Loss,
         'final/validation_loss': Final_Valid_Loss,
-        'images/train': Final_Train_Images,
-        'images/validation': Final_Valid_Images,
+        'images/visualization': Final_Images.to_table(LossFunction),
     })
 
     print(f'FINAL: Training Loss = {Final_Train_Loss:.6f} \t Validation Loss = {Final_Valid_Loss:.6f}', flush=True)
