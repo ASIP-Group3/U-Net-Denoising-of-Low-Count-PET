@@ -4,3 +4,4 @@ notebook
 zarr
 wandb
 tqdm
+scikit-image

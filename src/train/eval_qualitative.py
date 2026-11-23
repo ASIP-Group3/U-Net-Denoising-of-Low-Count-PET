@@ -251,8 +251,8 @@ def main():
     ckpt_dir = pathlib.Path(os.environ["CHECKPOINTS_DIR"])
 
     # Noms a adapter selon tes checkpoints sauvegardés
-    ckpt_pet_only = ckpt_dir / "pet_only_run.pt"
-    ckpt_ct_integrated = ckpt_dir / "ct_integrated_run.pt"
+    ckpt_pet_only = ckpt_dir / "baseline.pt"
+    ckpt_ct_integrated = ckpt_dir / "final.pt"
 
     device = torch.device(
         "cuda"
