@@ -257,7 +257,7 @@ def plot_qualitative_comparison(
     ax_prof.grid(True, linestyle="--", alpha=0.4)
 
     fig.suptitle(
-        f"PSMA Qualitative Evaluation: {subj_id} ({view.capitalize()} View, Slice {idx})",
+        f"Qualitative Evaluation: {subj_id} ({view.capitalize()} View, Slice {idx})",
         fontsize=13,
         fontweight="bold",
         y=0.98,
@@ -297,11 +297,11 @@ def main():
     model_baseline = load_model(ckpt_baseline, in_channels=len(baseline_inputs) * inp_slices, device=device)
     model_final = load_model(ckpt_final, in_channels=len(final_inputs) * inp_slices, device=device)
 
-    # 3. Ouverture du dataset Zarr et évaluation sur les sujets de test PSMA
+    # 3. Ouverture du dataset Zarr et évaluation sur les sujets de test FDG et PSMA
     zf = zarr.open(str(data_dir), mode="r")
-    test_subjects_psma = ["Mouse_PSMA_09"]
+    test_subjects = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21", "Mouse_PSMA_09"]
 
-    for subj in test_subjects_psma:
+    for subj in test_subjects:
         print(f"\nTraitement de {subj}...")
         group = zf[subj]
 
