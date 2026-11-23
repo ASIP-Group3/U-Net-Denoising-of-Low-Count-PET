@@ -121,6 +121,24 @@ def extract_slice(vol, view, idx=None):
     raise ValueError(f"Vue inconnue : {view}")
 
 
+def display_vmax(images):
+    """Use the positive finite pixels' 99.5th percentile, with a safe empty fallback."""
+    values = np.concatenate([np.ma.masked_invalid(img).compressed() for img in images])
+    values = values[values > 0]
+    return float(np.percentile(values, 99.5)) if values.size else 1.0
+
+
+def colorbar_extend(img, vmin, vmax):
+    """Mark values outside the display window without changing the image data."""
+    values = np.ma.masked_invalid(img).compressed()
+    below, above = np.any(values < vmin), np.any(values > vmax)
+    if below and above:
+        return "both"
+    if below:
+        return "min"
+    return "max" if above else "neither"
+
+
 def plot_qualitative_comparison(
     subj_id,
     pet10,
@@ -141,14 +159,23 @@ def plot_qualitative_comparison(
     s_ct_int, _ = extract_slice(pred_final, view, idx)
     s_gt, _ = extract_slice(pet100, view, idx)
 
-    # Remplacer les NaN (hors ROI) par 0 pour un affichage propre
-    s_only_disp = np.nan_to_num(s_only, nan=0.0)
-    s_ct_int_disp = np.nan_to_num(s_ct_int, nan=0.0)
+    # Missing predictions are not zero-valued measurements or errors.
+    s_pet10 = np.ma.masked_invalid(s_pet10)
+    s_ct = np.ma.masked_invalid(s_ct)
+    s_gt = np.ma.masked_invalid(s_gt)
+    s_only_disp = np.ma.masked_invalid(s_only)
+    s_ct_int_disp = np.ma.masked_invalid(s_ct_int)
 
     # Cartes d'erreur absolue |Prédiction - Ground Truth|
     err_only = np.abs(s_only_disp - s_gt)
     err_ct_int = np.abs(s_ct_int_disp - s_gt)
     diff_predictions = np.abs(s_only_disp - s_ct_int_disp)
+
+    # Shared windows within each figure, always in original PET units.
+    # GT determines PET contrast independently of either model's output.
+    pet_vmax = display_vmax([s_gt])
+    err_imgs = [err_only, err_ct_int, diff_predictions]
+    err_vmax = display_vmax(err_imgs)
 
     fig = plt.figure(figsize=(18, 10))
     gs = fig.add_gridspec(2, 5, height_ratios=[1.2, 1.0], hspace=0.32, wspace=0.25)
@@ -167,18 +194,22 @@ def plot_qualitative_comparison(
         ax = fig.add_subplot(gs[0, col])
         cmap, vmin, vmax = (
             ("gray", -1000, 2200)
-            if "CT)" in title and "PET" not in title
-            else ("gray_r", 0, 4)
+            if col == 4
+            else ("gray_r", 0, pet_vmax)
         )
+        cmap = plt.get_cmap(cmap).with_extremes(bad="lightgray")
         im = ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax)
         ax.set_title(title, fontsize=10, fontweight="bold")
         ax.axis("off")
         divider = mpl_toolkits.axes_grid1.make_axes_locatable(ax)
         cax = divider.append_axes("bottom", size="5%", pad=0.06)
-        plt.colorbar(im, cax=cax, orientation="horizontal")
+        cbar = plt.colorbar(
+            im, cax=cax, orientation="horizontal",
+            extend=colorbar_extend(img, vmin, vmax),
+        )
+        cbar.set_label("HU" if col == 4 else "PET intensity (original units)", fontsize=8)
 
     # --- Ligne 2 (Gauche) : Cartes d'erreur absolue ---
-    err_imgs = [err_only, err_ct_int, diff_predictions]
     err_titles = [
         "Absolute Error\n|Baseline - GT|",
         "Absolute Error\n|Final - GT|",
@@ -186,12 +217,17 @@ def plot_qualitative_comparison(
     ]
     for col, (e_img, e_title) in enumerate(zip(err_imgs, err_titles)):
         ax = fig.add_subplot(gs[1, col])
-        im = ax.imshow(e_img, cmap="hot", vmin=0, vmax=1.5)
+        cmap = plt.get_cmap("hot").with_extremes(bad="lightgray")
+        im = ax.imshow(e_img, cmap=cmap, vmin=0, vmax=err_vmax)
         ax.set_title(e_title, fontsize=10, fontweight="bold")
         ax.axis("off")
         divider = mpl_toolkits.axes_grid1.make_axes_locatable(ax)
         cax = divider.append_axes("bottom", size="5%", pad=0.06)
-        plt.colorbar(im, cax=cax, orientation="horizontal")
+        cbar = plt.colorbar(
+            im, cax=cax, orientation="horizontal",
+            extend=colorbar_extend(e_img, 0, err_vmax),
+        )
+        cbar.set_label("Absolute difference (original PET units)", fontsize=8)
 
     # --- Ligne 2 (Droite) : Profil d'intensité spatiale sur la ligne centrale ---
     ax_prof = fig.add_subplot(gs[1, 3:])
@@ -240,6 +276,13 @@ def plot_qualitative_comparison(
         fontsize=13,
         fontweight="bold",
         y=0.98,
+    )
+    fig.text(
+        0.5, 0.01,
+        "Windows per figure: PET = positive GT 99.5th percentile; "
+        "differences = positive pooled 99.5th percentile. "
+        "Triangles mark clipping; gray = unavailable.",
+        ha="center", fontsize=8,
     )
     save_path = pathlib.Path(out_dir) / f"{subj_id}_{view}_slice{idx}.png"
     plt.savefig(save_path, dpi=300, bbox_inches="tight")
