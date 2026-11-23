@@ -84,13 +84,15 @@ TEST_PY		:= $(SRC_DIR)/test.py
 export MIOPEN_LOG_LEVEL		:= 3
 
 .PHONY: train test
-.PHONY: eval-qualitative-fdg eval-quantitative-fdg eval-qualitative-psma eval-quantitative-psma
+.PHONY: eval eval-qualitative-fdg eval-quantitative-fdg eval-qualitative-psma eval-quantitative-psma
 
 train:
 	$(PYTHON) $(MAIN_PY)
 
 test:
 	$(PYTHON) $(TEST_PY)
+
+eval: eval-qualitative-fdg eval-qualitative-psma eval-quantitative-fdg eval-quantitative-psma
 
 eval-qualitative-fdg:
 	$(PYTHON) $(SRC_DIR)/train/eval_qualitative_fdg.py

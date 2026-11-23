@@ -8,7 +8,7 @@ from skimage.metrics import structural_similarity as ssim
 from skimage.metrics import peak_signal_noise_ratio as psnr
 
 from Model import UNet
-from Preprocess import normalize_pet, normalize_ct, denormalize_pet, pet_roi_bounds
+from Preprocess import normalize_pet, normalize_ct, denormalize_pet
 
 
 def load_model(ckpt_path, in_channels, device):
@@ -31,13 +31,13 @@ def load_model(ckpt_path, in_channels, device):
 @torch.no_grad()
 def evaluate_subject(
     model, group, inp_type, device, inp_slices=3,
-    crop_roi=True, scale_pet=True, scale_ct=True,
+    scale_pet=True, scale_ct=True,
 ):
-    """Score predicted crops in original PET units, excluding unpredicted voxels.
+    """Score full predicted slices in original PET units.
 
-    MAE is weighted by crop area; PSNR and SSIM are averaged over slices.
+    MAE is weighted by slice area; PSNR and SSIM are averaged over slices.
     Each slice uses its target's max-minus-min intensity range (at least 1e-5).
-    Preprocessing options must match those used to train the checkpoint.
+    Intensity scaling must match training; ROI cropping is never used here.
     """
     if isinstance(inp_type, str) or not inp_type:
         raise ValueError("inp_type must be a non-empty list of modality names")
@@ -47,27 +47,22 @@ def evaluate_subject(
     tgt_shape = group["PET_100"].shape  # [Depth, Height, Width]
     if len(tgt_shape) != 3:
         raise ValueError("Expected volumes with shape [slices, height, width]")
-    depth, height, width = tgt_shape
+    depth = tgt_shape[0]
     for mod in inp_type:
         if group[mod].shape != tgt_shape:
             raise ValueError(f"{mod} and PET_100 must have matching shapes")
 
-    roi_min_size = 32
     pad = inp_slices // 2
 
     inp_arrays = [group[mod] for mod in inp_type]
-    # Match training: only the first PET modality determines the crop.
-    roi_input = next((idx for idx, mod in enumerate(inp_type)
-                      if mod.startswith("PET_")), None)
-    if (crop_roi or scale_pet) and roi_input is None:
-        raise ValueError("ROI cropping and PET scaling require a PET input modality")
-    pet_volume = inp_arrays[roi_input][:] if crop_roi else None
 
     pet_channels = [
         idx * inp_slices + offset
         for idx, mod in enumerate(inp_type) if mod.startswith("PET_")
         for offset in range(inp_slices)
     ]
+    if scale_pet and not pet_channels:
+        raise ValueError("PET scaling requires a PET input modality")
     ct_channels = [
         idx * inp_slices + offset
         for idx, mod in enumerate(inp_type) if mod == "CT"
@@ -79,17 +74,8 @@ def evaluate_subject(
     psnr_vals, ssim_vals = [], []
     for slice_idx in tqdm(range(pad, depth - pad), desc="Slices", unit="slice",
                           leave=False, disable=None):
-        if crop_roi:
-            pet_stack = pet_volume[slice_idx - pad : slice_idx + pad + 1]
-            roi = pet_roi_bounds(pet_stack, min_size=roi_min_size)
-            if roi is None:
-                continue
-            rows, cols = roi
-        else:
-            rows, cols = slice(0, height), slice(0, width)
-
         inp_img = np.concatenate(
-            [arr[slice_idx - pad : slice_idx + pad + 1, rows, cols] for arr in inp_arrays],
+            [arr[slice_idx - pad : slice_idx + pad + 1] for arr in inp_arrays],
             axis=0,
         ).astype(np.float32)
         dummy_tgt = np.zeros((1, inp_img.shape[1], inp_img.shape[2]), dtype=np.float32)
@@ -103,13 +89,13 @@ def evaluate_subject(
         tensor_inp = torch.from_numpy(inp_img).unsqueeze(0).to(device)
         pred_tensor = model(tensor_inp)
         pred_denorm = denormalize_pet(pred_tensor, [pet_scale])[0, 0].cpu().numpy()
-        target = np.asarray(group["PET_100"][slice_idx, rows, cols], dtype=np.float64)
+        target = np.asarray(group["PET_100"][slice_idx], dtype=np.float64)
         if pred_denorm.shape != target.shape:
             raise ValueError(f"Slice {slice_idx}: prediction and target shapes differ")
         if not (np.isfinite(pred_denorm).all() and np.isfinite(target).all()):
-            raise ValueError(f"Slice {slice_idx}: non-finite prediction or target inside the evaluated crop")
+            raise ValueError(f"Slice {slice_idx}: non-finite prediction or target inside the evaluated slice")
 
-        # Use the same crop for every metric; never zero-fill outside the ROI.
+        # Every metric covers the entire slice, including the background.
         absolute_error += np.abs(pred_denorm - target).sum(dtype=np.float64)
         voxel_count += target.size
         data_range = max(float(np.ptp(target)), 1e-5)
@@ -117,12 +103,12 @@ def evaluate_subject(
         if win_size % 2 == 0:
             win_size -= 1
         if win_size < 3:
-            raise ValueError("SSIM requires crops at least 3 x 3")
+            raise ValueError("SSIM requires slices at least 3 x 3")
         psnr_vals.append(psnr(target, pred_denorm, data_range=data_range))
         ssim_vals.append(ssim(target, pred_denorm, data_range=data_range, win_size=win_size))
 
     if voxel_count == 0:
-        raise ValueError("No slices remain for evaluation; check input depth and ROI cropping")
+        raise ValueError("No slices remain for evaluation; check input depth")
 
     return {
         "MAE": absolute_error / voxel_count,
@@ -140,8 +126,8 @@ def main():
     baseline_inputs = ["PET_10", "PET_25"]
     final_inputs = ["PET_10", "PET_25", "CT"]
     inp_slices = 3
-    # Match the preprocessing used for these checkpoints.
-    preprocess = dict(crop_roi=True, scale_pet=True, scale_ct=True)
+    # Match checkpoint intensity scaling; ROI cropping is only used for training.
+    preprocess = dict(scale_pet=True, scale_ct=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     print(f"Évaluation quantitative sur : {device}")
@@ -165,7 +151,7 @@ def main():
         results.append((subj, "Baseline", metrics_baseline))
         results.append((subj, "Final", metrics_final))
 
-    print("\nMetrics on predicted crops in original PET units.")
+    print("\nMetrics on full predicted slices in original PET units.")
     print("MAE: voxel-weighted; PSNR/SSIM: mean over slices (target max-min range).")
     print("=" * 80)
     print(f"{'Subject':<15} | {'Model':<15} | {'MAE ↓':<10} | {'PSNR (dB) ↑':<12} | {'SSIM ↑':<10}")

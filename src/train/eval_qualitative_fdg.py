@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import mpl_toolkits.axes_grid1
 
 from Model import UNet
-from Preprocess import normalize_pet, normalize_ct, denormalize_pet, pet_roi_bounds
+from Preprocess import normalize_pet, normalize_ct, denormalize_pet
 
 
 def load_model(ckpt_path, in_channels, device):
@@ -39,23 +39,16 @@ def predict_full_volume(
     inp_type,
     device,
     inp_slices=3,
-    crop_roi=True,
     scale_pet=True,
     scale_ct=True,
 ):
     """Reconstruit le volume 3D complet coupe par coupe dans les unités TEP d'origine."""
     tgt_shape = subject_group["PET_100"].shape  # [Depth, Height, Width]
-    depth, height, width = tgt_shape
+    depth = tgt_shape[0]
     pred_volume = np.full(tgt_shape, np.nan, dtype=np.float32)
 
-    roi_min_size = 2**5  # 32 (2 ** len(Feature_Channels))
     pad = inp_slices // 2
 
-    # Match training: extra modalities must not change the ROI or slice selection.
-    roi_input_type = next((mod for mod in inp_type if mod.startswith("PET_")), None)
-    if crop_roi and roi_input_type is None:
-        raise ValueError("ROI cropping requires a PET input modality")
-    pet_volume = subject_group[roi_input_type][:] if crop_roi else None
     inp_arrays = [subject_group[mod] for mod in inp_type]
 
     pet_channels = [
@@ -72,18 +65,10 @@ def predict_full_volume(
     ]
 
     for slice_idx in range(pad, depth - pad):
-        if crop_roi:
-            pet_stack = pet_volume[slice_idx - pad : slice_idx + pad + 1]
-            roi = pet_roi_bounds(pet_stack, min_size=roi_min_size)
-            if roi is None:
-                continue
-            rows, cols = roi
-        else:
-            rows, cols = slice(0, height), slice(0, width)
-
+        # ROI cropping is a training-only operation; predict the entire slice.
         inp_img = np.concatenate(
             [
-                arr[slice_idx - pad : slice_idx + pad + 1, rows, cols]
+                arr[slice_idx - pad : slice_idx + pad + 1]
                 for arr in inp_arrays
             ],
             axis=0,
@@ -102,7 +87,7 @@ def predict_full_volume(
         pred_tensor = model(tensor_inp)
         pred_denorm = denormalize_pet(pred_tensor, [pet_scale]).squeeze().cpu().numpy()
 
-        pred_volume[slice_idx, rows, cols] = pred_denorm
+        pred_volume[slice_idx] = pred_denorm
 
     return pred_volume
 
@@ -299,8 +284,8 @@ def main():
     baseline_inputs = ["PET_10", "PET_25"]
     final_inputs = ["PET_10", "PET_25", "CT"]
     inp_slices = 3
-    # Match the preprocessing used for these checkpoints.
-    preprocess = dict(crop_roi=True, scale_pet=True, scale_ct=True)
+    # Match checkpoint intensity scaling; ROI cropping is only used for training.
+    preprocess = dict(scale_pet=True, scale_ct=True)
 
     device = torch.device(
         "cuda"

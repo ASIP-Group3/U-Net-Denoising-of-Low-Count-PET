@@ -25,7 +25,6 @@ def main():
     Tgt_Type = "PET_100"
 
     # Pre-processing options
-    # Define the ROI from the first PET input and apply it to every modality.
     Crop_ROI = True
     Scale_PET = True
     Scale_CT = True

@@ -162,6 +162,7 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
                       Num_Workers=4, Prefetch_Factor=2, Pin_Memory=False, Scale_PET=False, Scale_CT=False,
                       Crop_ROI=False, ROI_Min_Size=32):
+    """Build loaders with optional training ROI crops and full validation slices."""
 
     if Num_Workers < 0:
         raise ValueError('NUM_WORKERS must be non-negative')
@@ -193,20 +194,17 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
                         DEBUG_MODE = DEBUG_MODE,
                         Scale_PET = Scale_PET,
                         Scale_CT = Scale_CT,
-                        Crop_ROI = Crop_ROI,
-                        ROI_Min_Size = ROI_Min_Size)
+                        Crop_ROI = False)
 
     Pad_Size = None
     if Crop_ROI:
         ROI_Shapes = [(Rows.stop - Rows.start, Cols.stop - Cols.start)
-                      for Dataset in (Train_Dataset, Valid_Dataset)
-                      for Rows, Cols in Dataset.ROIs.values()]
+                      for Rows, Cols in Train_Dataset.ROIs.values()]
         Pad_Size = tuple(max(Shape[axis] for Shape in ROI_Shapes) for axis in (0, 1))
-        print(f'ROI batches padded to {Pad_Size[0]} x {Pad_Size[1]} (padding excluded from loss)', flush=True)
+        print(f'Training ROI batches padded to {Pad_Size[0]} x {Pad_Size[1]} (padding excluded from loss)', flush=True)
 
     Loader_Options = {
         'batch_size': Batch_Size,
-        'collate_fn': CollateFn2D(Pad_Size),
         'num_workers': Num_Workers,
         'pin_memory': Pin_Memory,
     }
@@ -219,8 +217,10 @@ def Define_DataLoader(DEBUG_MODE, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices,
             prefetch_factor=Prefetch_Factor,
         )
 
-    Train_Loader = torch.utils.data.DataLoader(Train_Dataset, shuffle=True, **Loader_Options)
-    Valid_Loader = torch.utils.data.DataLoader(Valid_Dataset, shuffle=False, **Loader_Options)
+    Train_Loader = torch.utils.data.DataLoader(
+        Train_Dataset, shuffle=True, collate_fn=CollateFn2D(Pad_Size), **Loader_Options)
+    Valid_Loader = torch.utils.data.DataLoader(
+        Valid_Dataset, shuffle=False, collate_fn=CollateFn2D(), **Loader_Options)
 
     return Train_Loader, Valid_Loader
 

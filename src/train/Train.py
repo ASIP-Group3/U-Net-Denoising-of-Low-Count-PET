@@ -296,12 +296,12 @@ def Train_Denoiser(
 
     ## FINAL EVALUATION: FIXED FINAL WEIGHTS, FULL DATASETS ------------
 
-    if DEBUG_MODE:
+    # Final metrics and images use full slices, including slices rejected by ROI cropping.
+    if DEBUG_MODE or Crop_ROI:
         Final_Train_Loader, Final_Valid_Loader = Define_DataLoader(
             False, Subj_Train, Subj_Valid, Path_Zarr, Inp_Slices, Inp_Type, Tgt_Type, Batch_Size,
             Num_Workers=Num_Workers, Prefetch_Factor=Prefetch_Factor, Pin_Memory=Pin_Memory,
-            Scale_PET=Scale_PET, Scale_CT=Scale_CT, Crop_ROI=Crop_ROI,
-            ROI_Min_Size=2 ** len(Feature_Channels))
+            Scale_PET=Scale_PET, Scale_CT=Scale_CT, Crop_ROI=False)
     else:
         Final_Train_Loader, Final_Valid_Loader = Train_Loader, Valid_Loader
 
