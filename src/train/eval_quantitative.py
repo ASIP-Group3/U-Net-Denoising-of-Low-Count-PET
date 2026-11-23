@@ -135,10 +135,9 @@ def main():
     data_dir = pathlib.Path(os.getenv("DATA_DIR", "data")) / "MouseData_zarr"
     ckpt_dir = pathlib.Path(os.getenv("CHECKPOINTS_DIR", "out/checkpoints"))
 
-    # Adaptez les noms de vos checkpoints .pt
-    ckpt_pet_only = ckpt_dir / "baseline.pt"
+    ckpt_baseline = ckpt_dir / "baseline.pt"
     ckpt_final = ckpt_dir / "final.pt"
-    baseline_inputs = ["PET_10"]
+    baseline_inputs = ["PET_10", "PET_25"]
     final_inputs = ["PET_10", "PET_25", "CT"]
     inp_slices = 3
     # Match the preprocessing used for these checkpoints.
@@ -147,7 +146,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     print(f"Évaluation quantitative sur : {device}")
 
-    model_pet_only = load_model(ckpt_pet_only, in_channels=len(baseline_inputs) * inp_slices, device=device)
+    model_baseline = load_model(ckpt_baseline, in_channels=len(baseline_inputs) * inp_slices, device=device)
     model_final = load_model(ckpt_final, in_channels=len(final_inputs) * inp_slices, device=device)
 
     zf = zarr.open(str(data_dir), mode="r")
@@ -158,12 +157,12 @@ def main():
         group = zf[subj]
         print(f"Évaluation de {subj}...")
 
-        metrics_only = evaluate_subject(model_pet_only, group, baseline_inputs, device,
+        metrics_baseline = evaluate_subject(model_baseline, group, baseline_inputs, device,
                                         inp_slices=inp_slices, **preprocess)
         metrics_final = evaluate_subject(model_final, group, final_inputs, device,
                                          inp_slices=inp_slices, **preprocess)
 
-        results.append((subj, "PET-Only", metrics_only))
+        results.append((subj, "Baseline", metrics_baseline))
         results.append((subj, "Final", metrics_final))
 
     print("\nMetrics on predicted crops in original PET units.")

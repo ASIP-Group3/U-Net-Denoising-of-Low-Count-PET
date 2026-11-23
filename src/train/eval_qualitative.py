@@ -125,8 +125,8 @@ def plot_qualitative_comparison(
     subj_id,
     pet10,
     ct,
-    pred_pet_only,
-    pred_ct_int,
+    pred_baseline,
+    pred_final,
     pet100,
     view="transverse",
     slice_idx=None,
@@ -137,8 +137,8 @@ def plot_qualitative_comparison(
 
     s_pet10, idx = extract_slice(pet10, view, slice_idx)
     s_ct, _ = extract_slice(ct, view, idx)
-    s_only, _ = extract_slice(pred_pet_only, view, idx)
-    s_ct_int, _ = extract_slice(pred_ct_int, view, idx)
+    s_only, _ = extract_slice(pred_baseline, view, idx)
+    s_ct_int, _ = extract_slice(pred_final, view, idx)
     s_gt, _ = extract_slice(pet100, view, idx)
 
     # Remplacer les NaN (hors ROI) par 0 pour un affichage propre
@@ -156,8 +156,8 @@ def plot_qualitative_comparison(
     top_imgs = [s_pet10, s_only_disp, s_ct_int_disp, s_gt, s_ct]
     top_titles = [
         f"Input Low-Dose\n(PET 10%)",
-        f"Baseline Model\n(PET-Only)",
-        f"CT-Integrated Model\n(PET 10% + CT)",
+        f"Baseline Model\n(PET 10% + PET 25%)",
+        f"Final Model\n(PET 10% + PET 25% + CT)",
         f"Ground Truth\n(PET 100%)",
         f"Anatomical Reference\n(CT)",
     ]
@@ -179,8 +179,8 @@ def plot_qualitative_comparison(
     # --- Ligne 2 (Gauche) : Cartes d'erreur absolue ---
     err_imgs = [err_only, err_ct_int]
     err_titles = [
-        "Absolute Error\n|PET-Only - GT|",
-        "Absolute Error\n|CT-Integrated - GT|",
+        "Absolute Error\n|Baseline - GT|",
+        "Absolute Error\n|Final - GT|",
     ]
     for col, (e_img, e_title) in enumerate(zip(err_imgs, err_titles)):
         ax = fig.add_subplot(gs[1, col])
@@ -213,14 +213,14 @@ def plot_qualitative_comparison(
         color="darkorange",
         linestyle="--",
         lw=1.6,
-        label="PET-Only Baseline",
+        label="Baseline",
     )
     ax_prof.plot(
         x_coords,
         s_ct_int_disp[mid_row, :],
         color="crimson",
         lw=2.0,
-        label="CT-Integrated",
+        label="Final",
     )
 
     ax_prof.set_title(
@@ -246,13 +246,16 @@ def plot_qualitative_comparison(
 
 
 def main():
-    # 1. Configuration des chemins (utilise tes variables d'environnement habituelles)
-    data_dir = pathlib.Path(os.environ["DATA_DIR"]) / "MouseData_zarr"
-    ckpt_dir = pathlib.Path(os.environ["CHECKPOINTS_DIR"])
+    data_dir = pathlib.Path(os.getenv("DATA_DIR", "data")) / "MouseData_zarr"
+    ckpt_dir = pathlib.Path(os.getenv("CHECKPOINTS_DIR", "out/checkpoints"))
 
-    # Noms a adapter selon tes checkpoints sauvegardés
-    ckpt_pet_only = ckpt_dir / "baseline.pt"
-    ckpt_ct_integrated = ckpt_dir / "final.pt"
+    ckpt_baseline = ckpt_dir / "baseline.pt"
+    ckpt_final = ckpt_dir / "final.pt"
+    baseline_inputs = ["PET_10", "PET_25"]
+    final_inputs = ["PET_10", "PET_25", "CT"]
+    inp_slices = 3
+    # Match the preprocessing used for these checkpoints.
+    preprocess = dict(crop_roi=True, scale_pet=True, scale_ct=True)
 
     device = torch.device(
         "cuda"
@@ -261,9 +264,8 @@ def main():
     )
     print(f"Exécution sur : {device}")
 
-    # 2. Chargement des deux modèles (3 canaux pour PET-only, 6 canaux pour PET+CT avec Inp_Slices=3)
-    model_pet_only = load_model(ckpt_pet_only, in_channels=3, device=device)
-    model_ct_int = load_model(ckpt_ct_integrated, in_channels=6, device=device)
+    model_baseline = load_model(ckpt_baseline, in_channels=len(baseline_inputs) * inp_slices, device=device)
+    model_final = load_model(ckpt_final, in_channels=len(final_inputs) * inp_slices, device=device)
 
     # 3. Ouverture du dataset Zarr et évaluation sur les sujets de test [18F]FDG
     zf = zarr.open(str(data_dir), mode="r")
@@ -273,11 +275,13 @@ def main():
         print(f"\nTraitement de {subj}...")
         group = zf[subj]
 
-        pred_only = predict_full_volume(
-            model_pet_only, group, inp_type=["PET_10"], device=device
+        pred_baseline = predict_full_volume(
+            model_baseline, group, inp_type=baseline_inputs, device=device,
+            inp_slices=inp_slices, **preprocess,
         )
-        pred_ct = predict_full_volume(
-            model_ct_int, group, inp_type=["PET_10", "CT"], device=device
+        pred_final = predict_full_volume(
+            model_final, group, inp_type=final_inputs, device=device,
+            inp_slices=inp_slices, **preprocess,
         )
 
         pet10 = group["PET_10"][:]
@@ -289,8 +293,8 @@ def main():
                 subj_id=subj,
                 pet10=pet10,
                 ct=ct,
-                pred_pet_only=pred_only,
-                pred_ct_int=pred_ct,
+                pred_baseline=pred_baseline,
+                pred_final=pred_final,
                 pet100=pet100,
                 view=view,
                 slice_idx=None,  # Coupe centrale par défaut (comme dans visualize.ipynb)
