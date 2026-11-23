@@ -148,6 +148,7 @@ def plot_qualitative_comparison(
     # Cartes d'erreur absolue |Prédiction - Ground Truth|
     err_only = np.abs(s_only_disp - s_gt)
     err_ct_int = np.abs(s_ct_int_disp - s_gt)
+    diff_predictions = np.abs(s_only_disp - s_ct_int_disp)
 
     fig = plt.figure(figsize=(18, 10))
     gs = fig.add_gridspec(2, 5, height_ratios=[1.2, 1.0], hspace=0.32, wspace=0.25)
@@ -177,10 +178,11 @@ def plot_qualitative_comparison(
         plt.colorbar(im, cax=cax, orientation="horizontal")
 
     # --- Ligne 2 (Gauche) : Cartes d'erreur absolue ---
-    err_imgs = [err_only, err_ct_int]
+    err_imgs = [err_only, err_ct_int, diff_predictions]
     err_titles = [
         "Absolute Error\n|Baseline - GT|",
         "Absolute Error\n|Final - GT|",
+        "Absolute Difference\n|Baseline - Final|",
     ]
     for col, (e_img, e_title) in enumerate(zip(err_imgs, err_titles)):
         ax = fig.add_subplot(gs[1, col])
@@ -192,7 +194,7 @@ def plot_qualitative_comparison(
         plt.colorbar(im, cax=cax, orientation="horizontal")
 
     # --- Ligne 2 (Droite) : Profil d'intensité spatiale sur la ligne centrale ---
-    ax_prof = fig.add_subplot(gs[1, 2:])
+    ax_prof = fig.add_subplot(gs[1, 3:])
     mid_row = s_gt.shape[0] // 2
     x_coords = np.arange(s_gt.shape[1])
 
@@ -224,7 +226,7 @@ def plot_qualitative_comparison(
     )
 
     ax_prof.set_title(
-        f"Spatial Intensity Profile (Row {mid_row}) — {subj_id} ({view}, slice {idx})",
+        f"Spatial Intensity Profile (Row {mid_row})\n{subj_id} ({view}, slice {idx})",
         fontsize=10,
         fontweight="bold",
     )
