@@ -84,7 +84,7 @@ TEST_PY		:= $(SRC_DIR)/test.py
 export MIOPEN_LOG_LEVEL		:= 3
 
 .PHONY: train test
-.PHONY: eval-qualitative-fdg eval-quantitative-fdg
+.PHONY: eval-qualitative-fdg eval-quantitative-fdg eval-qualitative-psma eval-quantitative-psma
 
 train:
 	$(PYTHON) $(MAIN_PY)
@@ -97,3 +97,9 @@ eval-qualitative-fdg:
 
 eval-quantitative-fdg:
 	$(PYTHON) $(SRC_DIR)/train/eval_quantitative_fdg.py
+
+eval-qualitative-psma:
+	$(PYTHON) $(SRC_DIR)/train/eval_qualitative_psma.py
+
+eval-quantitative-psma:
+	$(PYTHON) $(SRC_DIR)/train/eval_quantitative_psma.py
