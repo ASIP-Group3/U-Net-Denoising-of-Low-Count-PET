@@ -106,13 +106,6 @@ def extract_slice(vol, view, idx=None):
     raise ValueError(f"Vue inconnue : {view}")
 
 
-def display_vmax(images):
-    """Use the positive finite pixels' 99.5th percentile, with a safe empty fallback."""
-    values = np.concatenate([np.ma.masked_invalid(img).compressed() for img in images])
-    values = values[values > 0]
-    return float(np.percentile(values, 99.5)) if values.size else 1.0
-
-
 def colorbar_extend(img, vmin, vmax):
     """Mark values outside the display window without changing the image data."""
     values = np.ma.masked_invalid(img).compressed()
@@ -156,11 +149,10 @@ def plot_qualitative_comparison(
     err_ct_int = np.abs(s_ct_int_disp - s_gt)
     diff_predictions = np.abs(s_only_disp - s_ct_int_disp)
 
-    # Shared windows within each figure, always in original PET units.
-    # GT determines PET contrast independently of either model's output.
-    pet_vmax = display_vmax([s_gt])
+    # Fixed shared windows across all figures, in original PET units.
+    pet_vmax = 4.0
     err_imgs = [err_only, err_ct_int, diff_predictions]
-    err_vmax = display_vmax(err_imgs)
+    err_vmax = 1.5
 
     fig = plt.figure(figsize=(18, 10))
     gs = fig.add_gridspec(2, 5, height_ratios=[1.2, 1.0], hspace=0.32, wspace=0.25)
@@ -264,8 +256,7 @@ def plot_qualitative_comparison(
     )
     fig.text(
         0.5, 0.01,
-        "Windows per figure: PET = positive GT 99.5th percentile; "
-        "differences = positive pooled 99.5th percentile. "
+        "Display windows: PET = [0, 4]; differences = [0, 1.5] (original PET units). "
         "Triangles mark clipping; gray = unavailable.",
         ha="center", fontsize=8,
     )
