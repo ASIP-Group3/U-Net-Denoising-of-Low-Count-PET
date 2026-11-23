@@ -5,7 +5,8 @@ import torch
 def pet_roi_bounds(inp_img, min_size=32):
     """Return the PET foreground bounding box after ten binary erosions.
 
-    Combine the non-zero foreground of the PET input slices into one 2D mask.
+    Combine the non-zero foreground of one PET modality's neighbouring slices
+    into one 2D mask; additional modalities must share this reference crop.
     Use a cross-shaped neighbourhood for erosion. Empty masks and crops smaller
     than min_size in either dimension are rejected, as in Supplement 1.2.
     """

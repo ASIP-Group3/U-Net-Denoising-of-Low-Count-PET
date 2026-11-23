@@ -170,6 +170,7 @@ def Train_Denoiser(
         'residual_channel': Residual_Channel if With_Residual_Connection else None,
         'optimization_loss_units': 'normalized_pet' if Scale_PET else 'original_pet',
         'reported_loss_units': 'original_pet',
+        'roi_input_type': Train_Loader.dataset.ROI_Input_Type if Crop_ROI else None,
         'batch_spatial_shape': Train_Loader.collate_fn.Pad_Size,
     })
     Run.define_metric('epoch')

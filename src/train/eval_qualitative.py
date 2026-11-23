@@ -51,7 +51,11 @@ def predict_full_volume(
     roi_min_size = 2**5  # 32 (2 ** len(Feature_Channels))
     pad = inp_slices // 2
 
-    pet_volumes = [subject_group[mod][:] for mod in inp_type if mod.startswith("PET_")]
+    # Match training: extra modalities must not change the ROI or slice selection.
+    roi_input_type = next((mod for mod in inp_type if mod.startswith("PET_")), None)
+    if crop_roi and roi_input_type is None:
+        raise ValueError("ROI cropping requires a PET input modality")
+    pet_volume = subject_group[roi_input_type][:] if crop_roi else None
     inp_arrays = [subject_group[mod] for mod in inp_type]
 
     pet_channels = [
@@ -69,13 +73,7 @@ def predict_full_volume(
 
     for slice_idx in range(pad, depth - pad):
         if crop_roi:
-            pet_stack = np.concatenate(
-                [
-                    vol[slice_idx - pad : slice_idx + pad + 1, :, :]
-                    for vol in pet_volumes
-                ],
-                axis=0,
-            )
+            pet_stack = pet_volume[slice_idx - pad : slice_idx + pad + 1]
             roi = pet_roi_bounds(pet_stack, min_size=roi_min_size)
             if roi is None:
                 continue

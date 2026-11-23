@@ -27,6 +27,8 @@ class Paired_Data_2D(torch.utils.data.Dataset):
         if Crop_ROI and not self.PET_Channels:
             raise ValueError('ROI cropping requires a PET input modality')
         self.Crop_ROI = Crop_ROI
+        self.ROI_Input_Type = next((Modality for Modality in Inp_Type
+                                    if Modality.startswith('PET_')), None)
         self.ROIs = {}
 
         self.Scale_CT = Scale_CT
@@ -69,8 +71,10 @@ class Paired_Data_2D(torch.utils.data.Dataset):
             if Crop_ROI:
                 # Adjacent inputs overlap: read each volume once instead of
                 # issuing a separate Zarr read for every three-slice stack.
-                PET_Volumes = [Subject_Group[Modality][:] for Modality in self.Inp_Type
-                               if Modality.startswith('PET_')]
+                # Use the first PET input, as for the residual connection.
+                # Merging PET masks fills background gaps and changes both the
+                # crops and selected slices when another modality is added.
+                PET_Volume = Subject_Group[self.ROI_Input_Type][:]
 
             for SliceIdx in SliceList:
                 if DEBUG_MODE and len(self.Search) >= n_samples:
@@ -78,9 +82,7 @@ class Paired_Data_2D(torch.utils.data.Dataset):
 
                 if Crop_ROI:
                     # Cache input-derived bounds once; never use the target or CT mask.
-                    PET_Img = np.concatenate([
-                        Array[SliceIdx - Inp_Slices//2:SliceIdx + Inp_Slices//2 + 1, :, :]
-                        for Array in PET_Volumes], axis=0)
+                    PET_Img = PET_Volume[SliceIdx - Inp_Slices//2:SliceIdx + Inp_Slices//2 + 1]
                     ROI = pet_roi_bounds(PET_Img, ROI_Min_Size)
                     if ROI is None:
                         continue
