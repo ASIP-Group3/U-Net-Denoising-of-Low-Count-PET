@@ -21,7 +21,7 @@ def main():
     Subj_Test = ["Mouse_FDG_19", "Mouse_FDG_20", "Mouse_FDG_21", "Mouse_PSMA_09"]
 
     Inp_Slices = 3
-    Inp_Type = ["PET_10", "PET_25", "CT"]  # e.g. ["PET_25", "CT"] or ["PET_10", "PET_25", "CT"]
+    Inp_Type = ["PET_10", "CT"]
     Tgt_Type = "PET_100"
 
     # Pre-processing options
